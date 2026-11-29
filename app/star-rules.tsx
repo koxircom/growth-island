@@ -7,7 +7,7 @@ import {RULE_STREAK_TEXT,RULE_SAVINGS_TEXT,RULE_TIMING_REVIEW_TEXT,RULE_BASICS_T
 import {useState} from "react";
 import {Star,ShieldCheck,Undo2,Settings2} from "lucide-react";
 import {type Dashboard,type Child,balance,localDay,formatTimezoneLabel} from "@/lib/model";
-import {latestStarRule,activeStarRule,starTimezonePreview,starDeductionRemaining,starKindLabel,type StarAdjustment} from "@/lib/star-rules";
+import {latestStarRule,activeStarRule,starTimezonePreview,starKindLabel,type StarAdjustment} from "@/lib/star-rules";
 import {serverClock} from "@/lib/server-clock";
 type Mutate=(action:string,payload:Record<string,unknown>)=>Promise<any>;
 const now=()=>new Date(serverClock.now()??Date.now());
@@ -53,8 +53,8 @@ export function ParentStarRules({data,busy,mutate}:{data:Dashboard;busy:boolean;
   <AdjustmentHistory key={"history:"+child.id} data={data} child={child} busy={busy} mutate={mutate}/>
   <details><summary>配置版本与结算记录</summary>
    {(data.star_rule_transitions||[]).filter(t=>t.child_id===child.id).map(t=><p className="notice" key={t.id}>时区迁移：{t.old_timezone} → {t.new_timezone}。过渡中的未完整奖励周期不发奖，连续重新开始。新连续规则从 {t.new_day_start} 起，存星规则从 {t.new_week_start} 起。</p>)}
-   <p className="small">修改家庭时区会明确迁移奖励规则：未完整周期不发奖，连续重新开始；旧完整周期按旧时区补结算。扣星额度设置立即生效，自动奖励开关按各自生效日执行。</p>
-   {(data.star_rule_versions||[]).filter(r=>r.child_id===child.id).map(r=><div className="history-row" key={r.id}><strong>版本 {r.revision}</strong><span>连续 {r.streak_enabled?"开":"关"} · 存星 {r.savings_enabled?"开":"关"} · 每日最多扣 {r.deduction_limit}</span><small>{r.effective_day} / {r.effective_week} · {r.timezone}</small></div>)}
+   <p className="small">修改家庭时区会明确迁移奖励规则：未完整周期不发奖，连续重新开始；旧完整周期按旧时区补结算。自动奖励开关按各自生效日执行。</p>
+   {(data.star_rule_versions||[]).filter(r=>r.child_id===child.id).map(r=><div className="history-row" key={r.id}><strong>版本 {r.revision}</strong><span>连续 {r.streak_enabled?"开":"关"} · 存星 {r.savings_enabled?"开":"关"}</span><small>{r.effective_day} / {r.effective_week} · {r.timezone}</small></div>)}
    {(data.star_settlements||[]).filter(s=>s.child_id===child.id).slice(0,20).map(s=><div className="history-row" key={s.id}><span>{s.period_day} · {s.kind==="week"?"周结算":"日结算"}</span><span>{s.kind==="week"?(s.detail.average!=null?"日均余额 "+s.detail.average:"最低余额 "+(s.detail.minimum??"不适用"))+" · 奖励 "+(s.detail.award??0):"当日结果已记录，不重复发奖"}</span></div>)}
    <p className="small">后台最近成功检查：{data.star_settler_last_success_at?new Date(data.star_settler_last_success_at).toLocaleString("zh-CN",{timeZone:latest?.timezone||data.family.timezone}):"尚无记录，请确认家庭服务器结算服务已运行"}。页面关闭后仍由服务器处理；离线期间的周期会在恢复后依次结算。</p>
   </details>
@@ -63,18 +63,18 @@ export function ParentStarRules({data,busy,mutate}:{data:Dashboard;busy:boolean;
 
 export function DeductionForm({data,child,busy,mutate}:{data:Dashboard;child:Child;busy:boolean;mutate:Mutate}){
  const [amount,setAmount]=useState("1"),[reason,setReason]=useState(""),[confirm,setConfirm]=useState<{amount:number;reason:string}|null>(null),[notice,setNotice]=useState("");
- const remaining=starDeductionRemaining(data,child.id,now()),available=balance(data,child.id);
+ const available=balance(data,child.id);
  return <div className="star-rule-card">
-  <h3>约定调整 / 扣星</h3><p>{child.nickname}现有 <strong>{available}</strong> 星，可调整额度 <strong>{remaining}</strong> 星。</p>
-  <p className="small">默认每次1星、每天最多3星。当天及最近24小时都受限；不允许负余额，撤销后也不恢复额度。</p>
+  <h3>约定调整 / 扣星</h3><p>{child.nickname}现有 <strong>{available}</strong> 星。</p>
+  <p className="small">扣星不限每日次数与额度；不允许扣成负余额，误操作可在下方撤销。</p>
   {notice&&<p role="status">{notice}</p>}
   {!confirm?<form onSubmit={e=>{e.preventDefault();setNotice("");setConfirm({amount:Number(amount),reason:reason.trim()});}}>
-   <label className="field"><span>扣除星星</span><input aria-label="扣除星星" required type="number" min={1} max={Math.min(10,remaining,available)||1} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+   <label className="field"><span>扣除星星</span><input aria-label="扣除星星" required type="number" min={1} max={Math.max(1,available)} step={1} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
    <label className="field"><span>具体约定与原因</span><textarea aria-label="扣星原因" required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)} placeholder="只记录事先说好的具体行为"/></label>
-   <button className="secondary" disabled={busy||remaining<1||available<1||!reason.trim()}>下一步：确认扣星</button>
+   <button className="secondary" disabled={busy||available<1||!reason.trim()}>下一步：确认扣星</button>
   </form>:<div role="group" aria-label="确认约定调整">
    <h4>确认给{child.nickname}扣除 {confirm.amount} 星？</h4><p>{confirm.reason}</p><p>余额将变为 {available-confirm.amount} 星。会保留原因与记录，可以由家长撤销一次。</p>
-   <div className="button-row"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>取消扣星</button><button className="primary" disabled={busy||confirm.amount>remaining||confirm.amount>available} onClick={async()=>{const result=await mutate("star_deduct",{child_id:child.id,...confirm,confirmed:true});if(result){setConfirm(null);setReason("");setAmount("1");setNotice("已记录约定调整。");}}}>确认扣除星星</button></div>
+   <div className="button-row"><button className="secondary" disabled={busy} onClick={()=>setConfirm(null)}>取消扣星</button><button className="primary" disabled={busy||confirm.amount>available} onClick={async()=>{const result=await mutate("star_deduct",{child_id:child.id,...confirm,confirmed:true});if(result){setConfirm(null);setReason("");setAmount("1");setNotice("已记录约定调整。");}}}>确认扣除星星</button></div>
   </div>}
  </div>;
 }
@@ -96,7 +96,7 @@ export function AdjustmentHistory({data,child,busy,mutate,deductionsOnly=false}:
     <label className="field"><span>撤销原因</span><input aria-label="撤销调整原因" required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
     <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={()=>setSelected(null)}>取消撤销</button><button className="primary" disabled={busy||!reason.trim()}>下一步：确认撤销</button></div>
    </form>:<>
-    <p>将{selected.amount<0?"返还":"扣回"} {Math.abs(selected.amount)} 星。原始记录会保留，不能再次撤销；撤销扣星不会恢复当日额度。余额不足时不能扣回奖励。</p><p>原因：{reason}</p>
+    <p>将{selected.amount<0?"返还":"扣回"} {Math.abs(selected.amount)} 星。原始记录会保留，不能再次撤销。余额不足时不能扣回奖励。</p><p>原因：{reason}</p>
     <div className="button-row"><button className="secondary" disabled={busy} onClick={()=>setSelected(null)}>取消撤销</button><button className="primary" disabled={busy||reversed.has(selected.id)} onClick={async()=>{const result=await mutate("star_reverse",{id:selected.id,reason:reason.trim(),confirmed:true});if(result){setSelected(null);setConfirm(false);}}}>确认撤销调整</button></div>
    </>}
   </div>}

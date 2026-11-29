@@ -2,6 +2,7 @@
 import {ChildQuickSwitch} from "./child-quick-switch";
 import {growthLedgerRows} from "@/lib/growth-ledger-view";
 import {ledgerDescription} from "@/lib/star-ledger";
+import {timerActivityTitle} from "@/lib/play-agreement";
 import {speakChildFeedback} from "@/lib/child-voice";
 import {useState} from "react";
 import {BookOpen,ChevronLeft} from "lucide-react";
@@ -15,10 +16,25 @@ export function ChildHistory({data,child,onChild,onBack}:{data:Dashboard;child:C
  const records:Row[]=kind==="habits"?data.checkins.filter(c=>c.child_id===child.id&&c.status!=="undone").map(c=>({
    id:c.id,day:c.day,at:c.created_at||c.day,title:checkinHabitName(data,c),
    detail:c.status==="approved"?"+"+c.stars+" 星星":c.status==="pending"?"等待确认，星星尚未到账":"保留历史记录，不计入当前完成次数",status:status[c.status]||"已记录"
- })):kind==="practice"?data.timers.filter(t=>t.child_id===child.id&&t.ended_at).map(t=>({
-   id:t.id,day:day(t.started_at),at:t.started_at,title:t.kind==="focus"?"专注训练":"游戏约定",
-   detail:formatDuration(t.actual_seconds||0),status:t.kind==="game"?(t.status==="completed"?"按时结束":"这次没做到，下次再试"):(t.status==="completed"?"完成目标":"已记录努力")
- })):kind==="rewards"?data.redemptions.filter(r=>r.child_id===child.id).map(r=>{
+ })):kind==="practice"?[
+   ...data.timers.filter(t=>t.child_id===child.id&&t.ended_at).map(t=>({
+     id:t.id,day:day(t.started_at),at:t.started_at,
+     title:timerActivityTitle(t),
+     detail:formatDuration(t.actual_seconds||0)+(Number(t.stars_charged||0)>0?` · 扣 ${t.stars_charged} 星星`:""),
+     status:t.kind==="game"?(t.status==="completed"?"按时结束":"这次没做到，下次再试"):(t.status==="completed"?"完成目标":"已记录努力")
+   })),
+   ...(data.time_backfill_requests||[]).filter(b=>b.child_id===child.id&&b.status==="approved").map(b=>{
+     const invMin=Math.floor(Number(b.inventory_seconds_used||0)/60);
+     return {
+       id:"bf-"+b.id,
+       day:day(b.created_at),
+       at:b.created_at,
+       title:`${b.activity_label} · 补记`,
+       detail:`${Math.max(1,Math.round(Number(b.duration_seconds)/60))} 分钟`+(invMin>0?` · 扣库存 ${invMin} 分`:"")+(b.stars_charged>0?` · 扣 ${b.stars_charged} 星星`:"")+(b.reason?` · ${b.reason}`:""),
+       status:"补记",
+     };
+   }),
+ ]:kind==="rewards"?data.redemptions.filter(r=>r.child_id===child.id).map(r=>{
    const cancelled=Boolean(r.cancelled_at)||r.status==="cancelled";
    return {
    id:r.id,day:day(r.created_at),at:r.created_at,title:redemptionName(r,data.rewards),
@@ -49,4 +65,3 @@ export function ChildHistory({data,child,onChild,onBack}:{data:Dashboard;child:C
   </section>
  </>;
 }
-

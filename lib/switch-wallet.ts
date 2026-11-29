@@ -28,7 +28,8 @@ export type SwitchQueueState = {
   other: boolean;
   hostWithoutSession: boolean;
   deviceActive: boolean;
-  scheduleUnsupported: boolean;
+  scheduleUnsupported?: boolean;
+  scheduleBlocked?: boolean;
   selected: number;
 };
 
@@ -39,7 +40,7 @@ export type SwitchQueueState = {
  */
 export function switchCanQueue(state: SwitchQueueState) {
   return state.online && !state.ready && !state.pending && state.deviceActive &&
-    !state.scheduleUnsupported && !state.other && !state.hostWithoutSession &&
+    !state.scheduleUnsupported && !state.scheduleBlocked && !state.other && !state.hostWithoutSession &&
     Number.isFinite(state.selected) && state.selected > 0 &&
     (state.mine || !state.hasLive);
 }
@@ -146,4 +147,65 @@ export function switchTopUpChoices(availableSeconds: number, grantedSeconds: num
   const available = wholeSeconds(availableSeconds) ?? 0;
   const granted = Math.min(SWITCH_MAX_SECONDS, wholeSeconds(grantedSeconds) ?? 0);
   return usageChoices(Math.min(available, SWITCH_MAX_SECONDS - granted));
+}
+
+export type SwitchWalletActionInput = {
+  pending: boolean;
+  parentFree: boolean;
+  other: boolean;
+  hostWithoutSession: boolean;
+  liveMine: boolean;
+  blocked: boolean;
+  targetLabel: string;
+  otherName: string;
+  notReadyReason: string;
+};
+
+export type SwitchWalletActionState = {
+  label: string;
+  explainText: string;
+  disabled: boolean;
+  explainable: boolean;
+};
+
+/** Keep the Switch wallet bottom CTA button visible across occupied/pending states. */
+export function switchWalletActionState(input: SwitchWalletActionInput): SwitchWalletActionState {
+  if (input.pending) {
+    return {
+      label: "正在连接主机…",
+      explainText: `正在通知 ${input.targetLabel}，2 分钟内没连上会自动退回时间。`,
+      disabled: true,
+      explainable: true,
+    };
+  }
+  if (input.parentFree) {
+    return {
+      label: "家长放行中",
+      explainText: `${input.targetLabel} 家长已放行，结束后再换下一位。`,
+      disabled: true,
+      explainable: true,
+    };
+  }
+  if (input.other) {
+    return {
+      label: `${input.otherName}正在玩`,
+      explainText: `${input.targetLabel} 正在由 ${input.otherName} 使用，等他结束就能用啦。`,
+      disabled: true,
+      explainable: true,
+    };
+  }
+  if (input.hostWithoutSession) {
+    return {
+      label: "正在同步主机",
+      explainText: `${input.targetLabel} 正在同步时间，请稍等几秒。`,
+      disabled: true,
+      explainable: true,
+    };
+  }
+  return {
+    label: input.liveMine ? "追加时间" : "开始使用",
+    explainText: input.notReadyReason || "请先选择 Switch 主机。",
+    disabled: input.blocked,
+    explainable: input.blocked,
+  };
 }

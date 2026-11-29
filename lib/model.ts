@@ -51,6 +51,14 @@ export type Timer = {
   status: string;
   completed?: boolean;
   on_time?: boolean;
+  kept_agreement?: boolean | null;
+  activity_type?: "game" | "tablet" | "switch" | "tv" | null;
+  activity_label?: string;
+  device_id?: string | null;
+  inventory_seconds_used?: number;
+  stars_charged?: number;
+  sync_group_id?: string | null;
+  alarm_acked_at?: string | null;
 };
 export type Reward = {
   kind?: "activity" | "device_time";
@@ -87,7 +95,7 @@ export type Rest = {
 export type DeviceSchedule = {days:number[];start:string;end:string;enabled:boolean};
 export type FamilyDevice = { schedule_enabled?: boolean; schedules?: DeviceSchedule[]; id: string; name: string; active: boolean; cooldown_seconds?: number; max_extensions?: number };
 export type TimeBalance = {child_id: string; device_id: string; balance_seconds: number};
-export type DeviceUsage = {cooldown_seconds?: number; max_extensions?: number; extension_count?: number; id: string; child_id: string; device_id: string; device_name: string; reserved_seconds: number; started_at: string; deadline_at: string; ended_at: string | null; actual_seconds: number | null; status: "running" | "completed" | "stopped"};
+export type DeviceUsage = {cooldown_seconds?: number; max_extensions?: number; extension_count?: number; id: string; child_id: string; device_id: string; device_name: string; reserved_seconds: number; started_at: string; deadline_at: string; ended_at: string | null; actual_seconds: number | null; status: "running" | "completed" | "stopped"; alarm_acked_at?: string | null};
 export type SwitchSessionState = "none" | "sleeping" | "playing" | "paused" | "exhausted" | "ended" | "unknown";
 export type SwitchSnapshot = {
   boot_id?: string | null;
@@ -99,6 +107,10 @@ export type SwitchSnapshot = {
   sample_sequence?: number | string | null;
   clock_trusted?: boolean;
   native_verified?: boolean;
+  native_temporary_override?: boolean;
+  native_enabled?: boolean;
+  native_restricted?: boolean;
+  native_read_result?: number;
   sequence?: number | string | null;
   reason?: string | null;
 };
@@ -114,16 +126,38 @@ export type SwitchStatus = {
 };
 export type SwitchSession = {
   id: string;
-  child_id: string;
+  child_id: string | null;
+  parent_free?: boolean;
   device_id: string;
+  binding_id?: string | null;
   state: "pending" | "active" | "ended";
   granted_seconds: number | string;
   consumed_seconds: number | string;
   remote?: SwitchSnapshot | null;
   pending: boolean;
-  last_result?: {phase?: string | null; reason?: string | null};
+  last_result?: {phase?: string | null; reason?: string | null; cancelled_by?: string | null};
+};
+export type SwitchConsole = {
+  binding_id: string;
+  device_id: string;
+  label: string;
+  enabled: boolean;
+  online: boolean;
+  status?: SwitchStatus | null;
 };
 export type ManualStarGrant = {id: string; child_id: string; amount: number; reason: string; created_at: string; reversed_at?: string | null; reversal_reason?: string | null};
+export type CustomBadgeRank = "S" | "SS" | "SSS";
+export type ChildCustomBadge = {
+  id: string;
+  family_id?: string;
+  child_id: string;
+  badge_key: string;
+  title: string;
+  note?: string;
+  rank: CustomBadgeRank;
+  stars: number;
+  created_at: string;
+};
 export type StarLedgerEntry = {id:string;child_id:string;amount:number;source_type:string;source_id:string;created_at:string;posting_seq:number|null;balance_before:number|null;balance_after:number|null};
 export type HistoryProposal={id:string;child_id:string;habit_id:string;day:string;desired_count:number;reason:string;revision:number;status:string;base:[string,string,number,string][]};
 export type Dashboard = {
@@ -135,6 +169,7 @@ export type Dashboard = {
   tv_settings?: import('../app/parent-tv-settings').TvSettings;
   switch_settings?: SwitchSettings;
   switch_status?: SwitchStatus;
+  switch_consoles?: SwitchConsole[] | null;
   switch_sessions?: SwitchSession[];
   star_rule_transitions?: import("./star-rules").StarTransition[];
   star_rule_versions?: import("./star-rules").StarRule[];
@@ -144,8 +179,11 @@ export type Dashboard = {
   devices?: FamilyDevice[];
   device_time_balances?: TimeBalance[];
   device_usage_sessions?: DeviceUsage[];
+  play_agreement_rates?: import("./play-agreement").PlayAgreementRate[];
+  time_backfill_requests?: import("./play-agreement").TimeBackfillRequest[];
   manual_star_grants?: ManualStarGrant[];
-  family: { id: string; name: string; timezone: string; login_lockout_enabled?: boolean };
+  custom_badges?: ChildCustomBadge[];
+  family: { id: string; name: string; timezone: string; login_lockout_enabled?: boolean; hardware_owner?: boolean; allow_social?: boolean; account?: string };
   children: Child[];
   habits: Habit[];
   habit_versions?: HabitVersion[];
@@ -188,6 +226,11 @@ const TIMEZONE_LABELS: Record<string, string> = {
 };
 export function formatTimezoneLabel(timezone: string) {
   return TIMEZONE_LABELS[timezone] || timezone;
+}
+export function formatAccountLabel(account?: string) {
+  const v = typeof account === "string" ? account.trim().toLowerCase() : "";
+  if (!v || v === "household@local.invalid") return "主家庭账号";
+  return v.endsWith("@family.local") ? v.slice(0, -"@family.local".length) : v;
 }
 export function localDay(tz = "Asia/Shanghai", date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -305,9 +348,9 @@ export function safeError(e: unknown) {
 
     habit_changed_refresh: "习惯已在其他页面修改，请刷新查看后重试。本次操作没有部分保存。",
     star_timezone_confirmation_required: "改时区会重置连续奖励并跳过未完整奖励周期，请在家庭设置中确认迁移说明。",
-    invalid_star_rules: "请检查规则：每日上限1–10颗，启用连续奖励时至少选择一个启用中的习惯。",
-    invalid_star_adjustment: "请填写1–10的整数星星、具体原因，并再次确认。",
-    star_daily_limit: "已达到这个孩子的扣星上限（当天和最近24小时）。撤销不会恢复额度。",
+    invalid_star_rules: "请检查规则：启用连续奖励时至少选择一个启用中的习惯。",
+    invalid_star_adjustment: "请填写正整数星星、具体原因，并再次确认。",
+    star_daily_limit: "扣星已取消每日上限限制，请刷新后重试。",
     star_already_reversed: "这条调整已经撤销，不会重复返还或扣除。",
     star_adjustment_not_found: "没有找到可撤销的调整，请刷新后查看。",
     invalid_device_duration: "请填写有效的时间长度。奖励为1–180分钟，使用时间不能超过可用余额。",
@@ -316,18 +359,20 @@ export function safeError(e: unknown) {
     switch_already_bound: "这台主机已绑定其他家庭，请由家长核对。",
     invalid_switch_binding: "主机绑定信息不正确，请由家长核对。",
     invalid_console_id: "主机编号不正确，请由家长核对。",
-    switch_not_ready: "Switch 主机还没有准备好，请等状态更新后再试。",
+    switch_not_ready: "Switch 还没准备好，请先亮屏联网后再试。",
     switch_schedule_unsupported: "Switch 启用允许时段后暂不支持安全下发，请由家长调整设备设置。",
+    switch_single_child_required: "每次只能为一位孩子解锁一台 Switch 主机，请先切换为单个孩子后再试。",
     switch_busy: "Switch 正在被另一位孩子使用，请先等当前会话结束。",
-    switch_operation_pending: "Switch 操作正在等待主机确认，请不要重复提交。",
-    invalid_switch_result: "Switch 主机回执无法核对，请先等待状态更新，不要重复提交。",
-    switch_pending: "Switch 操作正在等待主机确认，请不要重复提交。",
+    switch_operation_pending: "正在联系主机，请等几秒或点取消重试。",
+    invalid_switch_result: "Switch 主机还没连上，请稍等或取消重试。",
+    switch_pending: "正在联系主机，请等几秒或点取消重试。",
     redemption_external_unknown: "这个奖励已获批准，可能已经安排或领取，不能自动退款。请和家长核对履行情况后再处理。",
     redemption_undo_unavailable: "这笔兑换不能快捷撤销，请到家长空间查看原记录。",
     redemption_time_already_used: "这笔时间已开始使用或正在核对，不能自动退款。请先结束并结算，再由家长查看记录。",
     insufficient_device_time: "可用时间不足，请先查看奖励时间余额。",
     device_usage_not_found: "没有找到这次使用记录，请刷新后重试。",
     invalid_star_grant: "请填写1–10000的正整数星星和非空原因（最多300字）。",
+    invalid_custom_badge: "请选择徽章图案、填写 1–60 字标题并选择 S / SS / SSS 级别。",
     invalid_reward_kind: "请选择普通奖励或可计时的设备奖励。",
     device_not_found: "没有找到这个设备，请刷新后再试。",
     invalid_device_schedule: "请填写有效的设备允许时段（开始和结束不能相同）。",
@@ -346,10 +391,21 @@ export function safeError(e: unknown) {
     secure_random_unavailable: "浏览器暂时无法创建记录编号，请刷新页面或更新浏览器后重试。",
     credentials_changed: "密码已在其他窗口修改，请重新登录。",
     password_nonempty: "请设置一个非空密码。",
+    password_too_short: "新家庭密码请至少设置 6 位字符。",
     password_mismatch: "两次输入的密码不一致。",
+    invalid_invite_code: "邀请码无效或已作废，请核对后再试。",
+    invite_expired: "这个邀请码已经过期，请向好友家长重新获取。",
+    invite_exhausted: "这个邀请码的使用次数已用完。",
+    account_already_exists: "这个家庭账号已经存在，请直接登录或换一个账号名。",
+    invalid_account: "家庭账号需为 3–32 位字母/数字（可含点、下划线、短横线）或有效邮箱。",
+    invalid_family_name: "请填写 1–40 字的家庭名称。",
+    invalid_child_name: "请填写 1–20 字的孩子昵称。",
+    hardware_not_enabled: "当前家庭仅启用软件计时与星星养成，未绑定本机家用硬件（电视 / Switch / 邀请管理）。",
+    four_children_maximum: "每个家庭最多可添加 4 位孩子。",
+    two_children_maximum: "当前版本每个家庭最多支持 4 位孩子。",
     setup_closed: "首次设置入口已关闭，请联系管理员重新开启。",
     setup_required: "请先在首页设置家庭密码。",
-    invalid_credentials: "密码不正确，请重新输入。",
+    invalid_credentials: "账号或密码不正确，请重新输入。",
     login_rate_limited: "尝试次数较多，请 10 分钟后再试。",
     service_unavailable: "家庭服务器暂时无法连接，请稍后重试。",
     origin_not_allowed: "请通过家庭小岛的正式地址访问。",
@@ -373,6 +429,11 @@ export function safeError(e: unknown) {
     daily_goal_reached: "今天的目标次数已经记录了。",
     timer_already_running: "这个孩子已有一个正在进行的计时。",
     insufficient_stars: "可用星星还不够，慢慢积累就好。",
+    invalid_play_activity: "请选择有效的娱乐项目。",
+    invalid_play_duration: "请输入 1 到 180 之间的整数分钟。",
+    invalid_play_rate: "请检查扣星标准和默认时长（星星 1–100，分钟 1–180）。",
+    backfill_not_found: "没有找到这条补记申请，请刷新后再试。",
+    backfill_not_pending: "这条补记申请已经处理过了，请刷新查看。",
     invalid_pin: "PIN 不正确，请重新输入。",
     pin_locked: "尝试次数较多，请 5 分钟后再试。",
     invalid_weekdays: "请至少选择一个执行星期。",

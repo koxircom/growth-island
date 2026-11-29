@@ -15,10 +15,10 @@ describe("star rule display",()=>{
   expect(latestStarRule(d,"a")?.id).toBe("two");expect(latestStarRule(d,"b")).toBeUndefined();
   expect(activeStarRule(d,"a","day",new Date("2026-11-13T00:00:00Z"))?.id).toBe("one");
  });
- it("counts gross deductions including reversed ones and the prior 24 hours",()=>{
-  const d={...base,star_adjustments:[{child_id:"a",kind:"deduction",amount:-2,created_at:"2026-11-11T15:00:00Z"},{child_id:"a",kind:"reversal",amount:2,created_at:"2026-11-11T16:00:00Z"},{child_id:"b",kind:"deduction",amount:-3,created_at:"2026-11-11T16:00:00Z"}]} as unknown as Dashboard;
-  expect(starDeductionRemaining(d,"a",new Date("2026-11-12T10:00:00Z"))).toBe(1);
-  expect(starDeductionRemaining(d,"a",new Date("2026-11-12T15:01:00Z"))).toBe(3);
+ it("allows unlimited star deductions regardless of prior deductions in 24 hours",()=>{
+  const d={...base,star_adjustments:[{child_id:"a",kind:"deduction",amount:-2,created_at:"2026-11-11T15:00:00Z"},{child_id:"a",kind:"deduction",amount:-5,created_at:"2026-11-11T16:00:00Z"},{child_id:"b",kind:"deduction",amount:-3,created_at:"2026-11-11T16:00:00Z"}]} as unknown as Dashboard;
+  expect(starDeductionRemaining(d,"a",new Date("2026-11-12T10:00:00Z"))).toBe(Number.POSITIVE_INFINITY);
+  expect(starDeductionRemaining(d,"a",new Date("2026-11-12T15:01:00Z"))).toBe(Number.POSITIVE_INFINITY);
  });
 });
 

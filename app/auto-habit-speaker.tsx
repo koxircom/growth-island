@@ -47,6 +47,6 @@ export function AutoHabitSpeaker({id,childId,name,parentToken}:Props){
  }
  function click(){if(playing){cancel();setMessage("");return;}cancel();const settings=getChildVoiceSettings();if(!settings.enabled||settings.volume===0){setMessage("语音已静音，请开启顶部声音开关。");return;}
  const own=version.current;playback.current=prepareChildRecording(HABIT_VOICE_PENDING_TEXT);token.current=childVoiceGeneration();setBusy(true);void request(own,true);}
- return <span className="rule-speaker-wrap"><button type="button" className="rule-speaker icon-button" style={{minWidth:44,minHeight:44}} aria-label={(playing?"停止":"播放")+name.trim()+"说明"} aria-pressed={playing} disabled={busy} onClick={e=>{e.stopPropagation();click();}}>{playing?<Square size={18}/>:<Volume2 size={18}/>}</button>{message&&<span role="status" className="small habit-voice-error">{message}</span>}</span>;
+ return <span className="rule-speaker-wrap"><button type="button" className="rule-speaker icon-button" aria-label={(playing?"停止":"播放")+name.trim()+"说明"} aria-pressed={playing} disabled={busy} onClick={e=>{e.stopPropagation();click();}}>{playing?<Square size={16}/>:<Volume2 size={16}/>}</button>{message&&<span role="status" className="small habit-voice-error">{message}</span>}</span>;
 }
 

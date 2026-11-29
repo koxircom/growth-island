@@ -1,10 +1,22 @@
+"use client";
+
+import { useTheme } from "./theme-provider";
+import { MinecraftAnimal, MinecraftIsland } from "./minecraft-art";
+import type { ThemeId } from "../lib/theme";
+
 export function Animal({
   kind = "fox",
   size = 80,
+  themeOverride,
 }: {
   kind?: string;
   size?: number;
+  themeOverride?: ThemeId;
 }) {
+  const { theme } = useTheme();
+  if ((themeOverride ?? theme) === "minecraft") {
+    return <MinecraftAnimal kind={kind} size={size} />;
+  }
   const bear = kind === "bear";
   return (
     <svg
@@ -51,7 +63,11 @@ export function Animal({
     </svg>
   );
 }
-export function Island() {
+export function Island({ themeOverride }: { themeOverride?: ThemeId } = {}) {
+  const { theme } = useTheme();
+  if ((themeOverride ?? theme) === "minecraft") {
+    return <MinecraftIsland />;
+  }
   return (
     <svg viewBox="0 0 600 280" className="island-art" aria-hidden="true">
       <defs>

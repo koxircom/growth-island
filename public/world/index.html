@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script>(function(){document.documentElement.lang='zh-CN';window.__homecraftLang='zh';window.__homecraftAssetVersion='1.8.0';})();</script>
+<meta name="theme-color" content="#7fb2e8">
+<meta name="color-scheme" content="only light">
+<meta name="darkreader-lock">
+<title>方块成长世界 · 成长小岛</title>
+<meta name="description" content="成长小岛的三维方块家园">
+<link rel="icon" href="engine/assets/homecraft-logo.png?v=1.8.0">
+<link rel="stylesheet" href="engine/style.css?v=1.8.0">
+<script type="importmap">{"imports":{
+  "three":"./vendor/three/three.module.min.js",
+  "@engine/":"./engine/",
+  "@world/":"./world/",
+  "@config":"./home.config.js"
+}}</script>
+</head>
+<body>
+<main id="world" aria-label="方块成长世界"></main>
+<div id="loading"><div class="loading-logo" data-loading-logo aria-hidden="true"></div><div class="bar" role="progressbar" aria-label="正在进入方块世界" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8"><i></i></div><span class="loading-status"><span lang="zh-CN">加载中 8%</span><span lang="en">加载中 8%</span></span></div>
+
+<section id="pages">
+  <h1 class="plain-title">方块成长世界</h1>
+
+  <article class="page" data-station="tasks" data-icon="scroll">
+    <h2 data-zh="今日任务营地">今日任务营地</h2>
+    <div id="gi-station-tasks"><p>正在读取今日任务…</p></div>
+  </article>
+
+  <article class="page" data-station="jar" data-icon="honors">
+    <h2 data-zh="星星宝箱">星星宝箱</h2>
+    <div id="gi-station-jar"><p>正在打开星星宝箱…</p></div>
+  </article>
+
+  <article class="page" data-station="rewards" data-icon="seal">
+    <h2 data-zh="村庄交易所">村庄交易所</h2>
+    <div id="gi-station-rewards"><p>正在整理兑换奖励…</p></div>
+  </article>
+
+  <article class="page" data-station="tower" data-icon="map">
+    <h2 data-zh="版图扩张">版图扩张</h2>
+    <div id="gi-station-tower"><p>正在读取小岛扩张版图…</p></div>
+  </article>
+
+  <article class="page" data-station="fishing" data-icon="pool">
+    <h2 data-zh="星海钓鱼台">星海钓鱼台</h2>
+    <div id="gi-station-fishing"><p>正在准备海风钓竿与鱼饵…</p></div>
+  </article>
+
+  <article class="page" data-station="mobs" data-icon="eye">
+    <h2 data-zh="方块角色商店">方块角色商店</h2>
+    <div id="gi-station-mobs"><p>正在整理方块伙伴图鉴…</p></div>
+  </article>
+
+  <article class="page" data-station="badges" data-icon="medal">
+    <h2 data-zh="成就徽章墙">成就徽章墙</h2>
+    <div id="gi-station-badges"><p>正在读取方块成就墙…</p></div>
+  </article>
+
+  <article class="page" data-station="garden" data-icon="heart">
+    <h2 data-zh="成长花园">成长花园</h2>
+    <div id="gi-station-garden"><p>正在载入小岛成员…</p></div>
+  </article>
+
+  <article class="page" data-station="studio" data-icon="works">
+    <h2 data-zh="装扮工坊">装扮工坊</h2>
+    <div id="gi-station-studio"><p>正在载入装扮目录…</p></div>
+  </article>
+
+  <article class="page" data-station="home" data-icon="portal">
+    <h2 data-zh="返回成长小岛">返回成长小岛</h2>
+    <div id="gi-station-home"><p>准备回到成长小岛主页。</p></div>
+  </article>
+</section>
+
+<noscript><style>#world,#hud,#loading{display:none}#pages{display:block}</style></noscript>
+<script type="module" src="engine/ui/loading-logo.js?v=1.8.0"></script>
+<script type="module" src="engine/main.js?v=1.8.0"></script>
+</body>
+</html>

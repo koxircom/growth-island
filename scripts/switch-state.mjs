@@ -35,7 +35,14 @@ export function verifySwitchState(wire,key,{consoleId,bindingId,nowSeconds=Math.
  if(s.console_id!==consoleId||s.binding_id!==bindingId||!integer(nowSeconds,1)||Math.abs(nowSeconds-s.observed_at)>maxAgeSeconds)invalid();
  return Object.freeze(body);
 }
-export function publicSwitchSnapshot(s){
+export function publicSwitchSnapshot(s,extra=null){
  validate(s);
- return {...s,consumed_seconds:Number((BigInt(s.consumed_ns)+999999999n)/1000000000n),remaining_seconds:Number((BigInt(s.remaining_ns)+999999999n)/1000000000n)};
+ const base={...s,consumed_seconds:Number((BigInt(s.consumed_ns)+999999999n)/1000000000n),remaining_seconds:Number((BigInt(s.remaining_ns)+999999999n)/1000000000n)};
+ if(extra&&typeof extra==='object'){
+  if(typeof extra.native_temporary_override==='boolean')base.native_temporary_override=extra.native_temporary_override;
+  if(typeof extra.native_enabled==='boolean')base.native_enabled=extra.native_enabled;
+  if(typeof extra.native_restricted==='boolean')base.native_restricted=extra.native_restricted;
+  if(Number.isSafeInteger(extra.native_read_result))base.native_read_result=extra.native_read_result;
+ }
+ return base;
 }

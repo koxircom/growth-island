@@ -18,7 +18,8 @@ export async function POST(request: NextRequest) {
   });
   return json({data});
  } catch(error) {
-  if ((error as Error).message==="parent_required") return json({error:"parent_required"},403);
+  const msg = (error as Error).message;
+  if (msg==="parent_required" || msg==="hardware_not_enabled") return json({error:msg},403);
   return failure(error);
  }
 }

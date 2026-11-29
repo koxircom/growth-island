@@ -29,9 +29,9 @@ export const CHILD_AUDIO:Record<string,string> = {
   "网络暂时断开了，联网后再打卡，你的努力没有白费。": "/audio/child-v1/retry.wav"
 };
 
-export const RULE_STREAK_TEXT="选定习惯的当日目标全部完成，并在当天结束前审核通过，才计一次。连续三次奖励一颗星，七次及之后每七次奖励两颗星；每个孩子每周最多三颗星。休息日和非执行日跳过，漏做则从头开始；暂停或归档会清零。";
+export const RULE_STREAK_TEXT="选定习惯的当日目标全部完成，并在当天结束前审核通过，才计一次。连续满三天起每天奖励一颗星，每满七天奖励两颗星；每个孩子每周最多十五颗星。休息日和非执行日跳过，漏做则从头开始；暂停或归档会清零。";
 export const RULE_SAVINGS_TEXT="周一到周日，按每天晚上的余额求一周平均。达到二十、四十、六十、八十、一百颗星，下周一分别奖励一、二、三、四、六颗存星利息，每周最多六颗，不按百分比复利。";
-CHILD_AUDIO[RULE_STREAK_TEXT]="/audio/child-v4/streak_complete.wav";
+CHILD_AUDIO[RULE_STREAK_TEXT]="/audio/child-v15/streak_complete.wav";
 CHILD_AUDIO[RULE_SAVINGS_TEXT]="/audio/child-v11/savings_complete.wav";
 
 CHILD_AUDIO['尽情享受看电视的时间。']='/audio/child-v3/tv_enjoy.wav';
@@ -106,3 +106,38 @@ CHILD_AUDIO["今天你想感谢自己什么？小小的尝试也算。"] = "/aud
 CHILD_AUDIO["把星星存起来，下周一就能多领存星利息哦！存得越多，长出的小星星越多。"] = "/audio/child-v11/savings_vault_intro.wav";
 CHILD_AUDIO["存星利息到账啦！你好好存住了星星，又长出新的小星星咯！"] = "/audio/child-v11/savings_arrived.wav";
 CHILD_AUDIO["现在换完星星会变少，下周的存星利息也会少一点哦，要现在换还是等周一领完利息再换呀？"] = "/audio/child-v11/savings_drop_warning.wav";
+
+// child-v12: star jar tap, near-streak reminder, badge unlock, and altitude climb
+CHILD_AUDIO["星星罐越来越满啦，每一颗都是你认真攒出来的哦！"] = "/audio/child-v12/jar_tap.wav";
+CHILD_AUDIO["太棒啦，再坚持一天就能拿到连续奖励紫星咯！"] = "/audio/child-v12/streak_almost.wav";
+CHILD_AUDIO["恭喜你点亮新徽章啦，这是属于你的闪亮成长纪念！"] = "/audio/child-v12/badge_unlocked.wav";
+CHILD_AUDIO["哇，你已经爬上新的成长高度啦，继续一步一步向前走吧！"] = "/audio/child-v12/altitude_climb.wav";
+
+// child-v13: self-managed timer page prompts for pre-literate kids
+CHILD_AUDIO["这里可以自己定时间哦！选好想做的事和几分钟，点开始，时间到会提醒你。"] = "/audio/child-v13/timer_intro.wav";
+CHILD_AUDIO["先选玩哪一项和几分钟哦！有时间库存先用库存，不够就自动扣星星。"] = "/audio/child-v13/play_mode_help.wav";
+CHILD_AUDIO["选一个想专注的分钟数，点开始就倒计时啦。做完一小段，给自己点个赞！"] = "/audio/child-v13/focus_mode_help.wav";
+CHILD_AUDIO["点两个孩子一起，哥哥和妹妹就能同时开始计时，一起遵守约定啦。"] = "/audio/child-v13/dual_sync_help.wav";
+CHILD_AUDIO["刚才忘了先点计时也没关系，选好刚才玩了几分钟，提交给家长确认就行啦。"] = "/audio/child-v13/backfill_help.wav";
+CHILD_AUDIO["计时开始啦，自己定好的时间要认真遵守哦，快到时间记得保存进度。"] = "/audio/child-v13/play_started.wav";
+
+// child-v14: 3D world stations, boundary, fishing, and characters
+CHILD_AUDIO["这里是今日任务营地！做完一条习惯，点完成就能攒小星星哦。"] = "/audio/child-v14/station_tasks.wav";
+CHILD_AUDIO["这里是星星宝箱，可以看看你现在一共有多少颗亮晶晶的小星星。"] = "/audio/child-v14/station_jar.wav";
+CHILD_AUDIO["这里是村庄交易所，攒够星星就能去兑换喜欢的心愿啦。"] = "/audio/child-v14/station_rewards.wav";
+CHILD_AUDIO["这里是版图扩张地图，手里的星星攒够目标就能永久解锁新领地哦！"] = "/audio/child-v14/station_tower.wav";
+CHILD_AUDIO["欢迎来到星海钓鱼台！手里的星星越多，越容易钓到大鱼和更多星星哦。"] = "/audio/child-v14/station_fishing.wav";
+CHILD_AUDIO["这里是方块角色商店，可以用星星兑换喜欢的小伙伴放到你的小岛上！"] = "/audio/child-v14/station_mobs.wav";
+CHILD_AUDIO["这里是成就徽章墙，你坚持做到的厉害本领都会亮在这里哦。"] = "/audio/child-v14/station_badges.wav";
+CHILD_AUDIO["这里是成长花园，点一下名字，就能去参观哥哥或妹妹的小岛啦。"] = "/audio/child-v14/station_garden.wav";
+CHILD_AUDIO["这里是装扮工坊，可以换风景、换小屋，选好记得点保存哦。"] = "/audio/child-v14/station_studio.wav";
+CHILD_AUDIO["穿过这扇木门，就能回到成长小岛主页看打卡和倒计时啦。"] = "/audio/child-v14/station_home.wav";
+CHILD_AUDIO["前面还没解锁哦，去版图扩张看看还差几颗星星吧！"] = "/audio/child-v14/boundary_locked.wav";
+CHILD_AUDIO["出发去新领地探险咯！"] = "/audio/child-v14/teleport_go.wav";
+CHILD_AUDIO["小岛装扮保存好啦，马上为你变出新样子！"] = "/audio/child-v14/studio_saved.wav";
+CHILD_AUDIO["哇塞！钓到一条亮晶晶的星星大鱼，星星已经放进宝箱啦！"] = "/audio/child-v14/fish_star_win.wav";
+CHILD_AUDIO["钓到一条可爱的海岛纪念鱼，放进图鉴啦，明天再来试试手气吧！"] = "/audio/child-v14/fish_common.wav";
+CHILD_AUDIO["兑换成功啦！你的新方块小伙伴已经来到小岛上陪你玩咯！"] = "/audio/child-v14/mob_bought.wav";
+
+// child-v15: custom growth badge awarded voice & updated streak rules
+CHILD_AUDIO["哇，恭喜你获得闪亮的专属成长徽章，星星奖励已经放进你的宝箱啦！"] = "/audio/child-v15/custom_badge_awarded.wav";

@@ -1,11 +1,20 @@
-import type {ReactNode} from "react";
+"use client";
+
+import type { ReactNode } from "react";
+import { MinecraftHabitSvg } from "./minecraft-art";
+import { useTheme } from "./theme-provider";
+
 /** Semantic pictures never modify saved task data. */
 export function habitPicture(name:string, fallback:string):string {
  const rules:[RegExp,string][]=[[/洗澡|淋浴|沐浴/,"bath"],[/上学|学校/,"school"],[/结束游戏|停止游戏|关闭游戏/,"game-stop"],[/写作业|写字/,"write"],[/专注|学习/,"focus"],[/睡|午休/,"sleep"],[/书包/,"bag"],[/玩具|书桌|收拾|整理/,"tidy"],[/看望|爷爷|奶奶|外公|外婆/,"family"],[/阅读|读书/,"read"],[/运动|户外|跑|跳|球/,"sport"],[/复盘|爸爸|妈妈|聊天|总结/,"review"],[/吃饭|把饭吃完|餐|饭|座位/,"meal"],[/刷牙|洗脸|穿衣|洗漱|早起/,"morning"]];
  return rules.find(([re])=>re.test(name))?.[1]||({book:"read",moon:"sleep",backpack:"bag",bag:"bag",pencil:"write",timer:"focus",sun:"sport"} as Record<string,string>)[fallback]||fallback;
 }
 export function HabitArt({name,icon}:{name:string;icon:string}) {
+ const { theme } = useTheme();
  const kind=habitPicture(name,icon);
+ if (theme === "minecraft") {
+  return <MinecraftHabitSvg kind={kind} />;
+ }
  const art:Record<string,ReactNode>={
  read:<><path fill="#fff9e9" d="M6 11q9-4 18 1 9-5 18-1v26q-9-4-18 0-9-4-18 0z"/><path d="M24 12v25M11 17h8m-8 6h8m10-6h8m-8 6h8"/></>,
  write:<><rect x="7" y="8" width="26" height="33" rx="3" fill="#fff9e9"/><path d="M13 15h13m-13 7h9m-9 7h5"/><path fill="#f4ba60" d="m28 31 10-20 6 3-10 20-8 5z"/><path d="m28 31 6 3"/></>,

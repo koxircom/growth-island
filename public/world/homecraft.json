@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "方块成长世界",
+  "url": "",
+  "logo": "engine/assets/homecraft-logo.png",
+  "intro": "成长小岛的三维方块家园",
+  "lang": ["zh"],
+  "homecraft": true
+}

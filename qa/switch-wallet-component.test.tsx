@@ -17,8 +17,10 @@ describe('Switch console selection with an offline queue',()=>{
   } as unknown as Dashboard;
   const html=renderToStaticMarkup(<SwitchWallet data={data} child={child} busy={false} mutate={async()=>null}/>);
   expect(html).toContain('选择Switch主机');
-  expect(html).toContain('Switch 1（离线，可排队）');
-  expect(html).toContain('Switch 2（离线，可排队）');
-  expect(html).not.toContain('正在由 小朋友A 使用');
+  expect(html).toContain('Switch 1');
+  expect(html).toContain('发送中');
+  expect(html).toContain('Switch 2');
+  expect(html).toContain('离线');
+  expect(html).not.toContain('正由 小朋友A 使用');
  });
 });

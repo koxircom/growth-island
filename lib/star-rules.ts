@@ -7,10 +7,8 @@ export function latestStarRule(data:Dashboard,childId:string){return (data.star_
 export function activeStarRule(data:Dashboard,childId:string,kind:"day"|"week",now:Date){
  return (data.star_rule_versions||[]).filter(r=>r.child_id===childId&&!(data.star_rule_transitions||[]).some(t=>t.old_epoch===r.epoch_id&&Date.parse(t.created_at)<=now.getTime())&&(kind==="day"?r.effective_day:r.effective_week)<=localDay(r.timezone,now)).sort((a,b)=>Number(b.revision)-Number(a.revision))[0];
 }
-export function starDeductionRemaining(data:Dashboard,childId:string,now:Date){
- const rule=latestStarRule(data,childId),tz=rule?.timezone||data.family.timezone,day=localDay(tz,now);
- const used=(data.star_adjustments||[]).filter(a=>a.child_id===childId&&a.kind==="deduction"&&(localDay(tz,new Date(a.created_at))>=day||Date.parse(a.created_at)>now.getTime()-86400000)).reduce((n,a)=>n-a.amount,0);
- return Math.max(0,(rule?.deduction_limit||3)-used);
+export function starDeductionRemaining(_data:Dashboard,_childId:string,_now:Date){
+ return Number.POSITIVE_INFINITY;
 }
 export const starKindLabel={deduction:"约定调整",streak:"连续奖励",savings:"存星奖励",reversal:"撤销调整"};
 

@@ -20,5 +20,9 @@ export async function POST(request: NextRequest) {
    return (await client.query("SELECT public.get_switch_test_status($1) AS result",[body.parent_token])).rows[0].result;
   });
   return json({data},200); // Accepted/observed is NOT device success.
- } catch(error) { return failure(error); }
+ } catch(error) {
+  const msg = (error as Error).message;
+  if (msg === "parent_required" || msg === "hardware_not_enabled") return json({error:msg},403);
+  return failure(error);
+ }
 }

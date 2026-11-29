@@ -10,8 +10,9 @@ export function ChildVoiceSettings(){
  const dismiss=useRef<ReturnType<typeof setTimeout>|null>(null),suppress=useRef(false);
  useEffect(()=>{
   const update=(announce=true)=>{const next=getChildVoiceState();setState(next);if(announce&&!suppress.current&&next.message){setFeedback(next.message);if(dismiss.current)clearTimeout(dismiss.current);dismiss.current=setTimeout(()=>setFeedback(''),8000);}};
-  update(false);const unsubscribe=subscribeChildVoice(()=>update());const storage=()=>update(false);window.addEventListener('storage',storage);
-  return()=>{unsubscribe();window.removeEventListener('storage',storage);if(dismiss.current)clearTimeout(dismiss.current);};
+  const clear=()=>{if(dismiss.current)clearTimeout(dismiss.current);setFeedback('');};
+  update(false);const unsubscribe=subscribeChildVoice(()=>update());const storage=()=>update(false);window.addEventListener('storage',storage);window.addEventListener('gi-voice-dismiss',clear);
+  return()=>{unsubscribe();window.removeEventListener('storage',storage);window.removeEventListener('gi-voice-dismiss',clear);if(dismiss.current)clearTimeout(dismiss.current);};
  },[]);
  const muted=!state.settings.enabled||state.settings.volume===0;
  return <>

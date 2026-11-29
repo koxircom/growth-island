@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {confirmedSwitchRemaining,switchActiveSessionForBinding,switchCanQueue,switchHostHasUnmatchedSession,switchHostSleeping,switchRemainingAfterTopUp,switchSessionView,switchSnapshotFresh,switchSnapshotReady,switchTopUpChoices} from "./switch-wallet";
+import {confirmedSwitchRemaining,switchActiveSessionForBinding,switchCanQueue,switchHostHasUnmatchedSession,switchHostSleeping,switchRemainingAfterTopUp,switchSessionView,switchSnapshotFresh,switchSnapshotReady,switchTopUpChoices,switchWalletActionState} from "./switch-wallet";
 import type {SwitchSession,SwitchStatus} from "./model";
 
 const status:SwitchStatus={
@@ -28,6 +28,7 @@ describe("device-authoritative Switch wallet",()=>{
   expect(switchCanQueue({...queueState,hasLive:true,other:true})).toBe(false);
   expect(switchCanQueue({...queueState,deviceActive:false})).toBe(false);
   expect(switchCanQueue({...queueState,scheduleUnsupported:true})).toBe(false);
+  expect(switchCanQueue({...queueState,scheduleBlocked:true})).toBe(false);
   expect(switchCanQueue({...queueState,hostWithoutSession:true})).toBe(false);
   expect(switchCanQueue({...queueState,pending:true})).toBe(false);
  });
@@ -98,5 +99,14 @@ describe("device-authoritative Switch wallet",()=>{
   expect(switchSnapshotReady({...status,snapshot:{...status.snapshot,clock_trusted:false}},Date.parse("2026-11-13T00:00:05.000Z"))).toBe(false);
   expect(switchTopUpChoices(350,60)).toEqual([60,300,350]);
   expect(switchTopUpChoices(99999,10800)).toEqual([]);
+ });
+ it("keeps a visible actionable or explainable CTA label across all Switch wallet states",()=>{
+  const base={pending:false,parentFree:false,other:false,hostWithoutSession:false,liveMine:false,blocked:false,targetLabel:"Switch 1",otherName:"妹妹",notReadyReason:""};
+  expect(switchWalletActionState({...base,pending:true})).toEqual({label:"正在连接主机…",explainText:"正在通知 Switch 1，2 分钟内没连上会自动退回时间。",disabled:true,explainable:true});
+  expect(switchWalletActionState({...base,parentFree:true})).toEqual({label:"家长放行中",explainText:"Switch 1 家长已放行，结束后再换下一位。",disabled:true,explainable:true});
+  expect(switchWalletActionState({...base,other:true})).toEqual({label:"妹妹正在玩",explainText:"Switch 1 正在由 妹妹 使用，等他结束就能用啦。",disabled:true,explainable:true});
+  expect(switchWalletActionState({...base,hostWithoutSession:true})).toEqual({label:"正在同步主机",explainText:"Switch 1 正在同步时间，请稍等几秒。",disabled:true,explainable:true});
+  expect(switchWalletActionState({...base,liveMine:true})).toEqual({label:"追加时间",explainText:"请先选择 Switch 主机。",disabled:false,explainable:false});
+  expect(switchWalletActionState({...base,blocked:true,notReadyReason:"暂无可用时间。"})).toEqual({label:"开始使用",explainText:"暂无可用时间。",disabled:true,explainable:true});
  });
 });

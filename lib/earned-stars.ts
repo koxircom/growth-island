@@ -7,7 +7,7 @@ export const SAVINGS_BAR_COLOR = "#e9b308";
 export type EarnedStarCategory = "regular" | "streak" | "savings";
 export type EarnedStarDetailItem = {
  category: EarnedStarCategory;
- sourceType: "checkin" | "manual_bonus" | "streak" | "savings";
+ sourceType: "checkin" | "manual_bonus" | "custom_badge" | "streak" | "savings";
  label: string;
  amount: number;
  count: number;
@@ -24,11 +24,19 @@ export type EarnedStarDayBreakdown = {
  items: EarnedStarDetailItem[];
 };
 
+export type WeeklySelfComparison = {
+ recent7: number;
+ prior7: number;
+ diff: number;
+ summary: string;
+};
+
 const ITEM_ORDER: Record<EarnedStarDetailItem["sourceType"], number> = {
  savings: 0,
  streak: 1,
- manual_bonus: 2,
- checkin: 3,
+ custom_badge: 2,
+ manual_bonus: 3,
+ checkin: 4,
 };
 
 /** Whether the current ledger read scope lets this viewer see the child's ledger rows.
@@ -66,7 +74,7 @@ export function earnedStarDays(data:Dashboard,childId:string,today:string,days:n
  for(const row of data.star_ledger||[]){
   if(row.child_id!==childId||Number(row.amount)<=0)continue;
   const kind=row.source_type==='star_adjustment'?adjustments.get(row.source_id):null;
-  if(!['checkin','manual_bonus','star_streak','star_savings'].includes(row.source_type)&&kind!=='streak'&&kind!=='savings')continue;
+  if(!['checkin','manual_bonus','custom_badge','star_streak','star_savings','star_fishing'].includes(row.source_type)&&kind!=='streak'&&kind!=='savings')continue;
   const point=byDay.get(localDay(data.family.timezone,new Date(row.created_at)));
   if(point){point.amount+=Number(row.amount);point.count++;}
  }
@@ -98,16 +106,24 @@ export function effectiveEarnedStarBreakdown(data:Dashboard,childId:string,today
  const adjustmentsById=new Map((data.star_adjustments||[]).filter(a=>a.child_id===childId).map(a=>[a.id,a]));
  const checkinsById=new Map((data.checkins||[]).filter(c=>c.child_id===childId).map(c=>[c.id,c]));
  const grantsById=new Map((data.manual_star_grants||[]).filter(g=>g.child_id===childId).map(g=>[g.id,g]));
+ const customBadgesById=new Map((data.custom_badges||[]).filter(b=>b.child_id===childId).map(b=>[b.id,b]));
  const itemMaps=new Map<string,Map<string,EarnedStarDetailItem>>();
 
  for(const row of effectiveLedgerRows(data,childId)){
   const amt=Number(row.amount);
   if(amt<=0)continue;
-  const day=localDay(data.family.timezone,new Date(row.created_at));
+  const postedDay=localDay(data.family.timezone,new Date(row.created_at));
+  const adj=row.source_type==='star_adjustment'?adjustmentsById.get(row.source_id):undefined;
+  let day=postedDay;
+  if(adj?.kind==='savings'&&adj.period_day){
+   const settledMonday=offsetDay(adj.period_day,7);
+   if(settledMonday<=today)day=settledMonday;
+  }else if(adj?.kind==='streak'&&adj.period_day){
+   if(adj.period_day<=today)day=adj.period_day;
+  }
   const point=byDay.get(day);
   if(!point)continue;
 
-  const adj=row.source_type==='star_adjustment'?adjustmentsById.get(row.source_id):undefined;
   let item:Omit<EarnedStarDetailItem,'amount'|'count'>|null=null;
 
   if(row.source_type==='checkin'){
@@ -121,14 +137,25 @@ export function effectiveEarnedStarBreakdown(data:Dashboard,childId:string,today
    point.regularAmount+=amt;
    point.manualAmount+=amt;
    item={category:'regular',sourceType:'manual_bonus',label:reason?`家长鼓励：${reason}`:'家长鼓励'};
+  }else if(row.source_type==='custom_badge'){
+   const badge=customBadgesById.get(row.source_id);
+   point.regularAmount+=amt;
+   point.manualAmount+=amt;
+   item={category:'regular',sourceType:'custom_badge',label:badge?`成长徽章 [${badge.rank}]：${badge.title}`:'专属成长徽章'};
   }else if(row.source_type==='star_streak'||(row.source_type==='star_adjustment'&&adj?.kind==='streak')){
    point.streakAmount+=amt;
    const habitName=adj?.habit_id?checkinHabitName(data,{habit_id:adj.habit_id,day:adj.period_day||day}):'';
    const label=habitName&&habitName!=='习惯打卡'?`连续奖励 · ${habitName}`:'连续奖励';
    item={category:'streak',sourceType:'streak',label};
+  }else if(row.source_type==='star_fishing'){
+   point.savingsAmount+=amt;
+   item={category:'savings',sourceType:'savings',label:'星海钓鱼奖励'};
   }else if(row.source_type==='star_savings'||(row.source_type==='star_adjustment'&&adj?.kind==='savings')){
    point.savingsAmount+=amt;
-   item={category:'savings',sourceType:'savings',label:'存星利息'};
+   const label=adj?.period_day
+    ?`存星利息（${adj.period_day.slice(5)}~${offsetDay(adj.period_day,6).slice(5)}）`
+    :'存星利息';
+   item={category:'savings',sourceType:'savings',label};
   }else{
    continue;
   }
@@ -150,4 +177,34 @@ export function effectiveEarnedStarBreakdown(data:Dashboard,childId:string,today
   }
  }
  return result;
+}
+
+/** Gentle self-vs-self comparison between the last 7 days and prior 7 days. Never compares siblings. */
+export function weeklySelfComparison(data: Dashboard, childId: string, today: string): WeeklySelfComparison {
+ const window14 = effectiveEarnedStarBreakdown(data, childId, today, 14);
+ const prior7 = window14.slice(0, 7).reduce((sum, p) => sum + p.amount, 0);
+ const recent7 = window14.slice(7).reduce((sum, p) => sum + p.amount, 0);
+ const diff = recent7 - prior7;
+ let summary = `近 7 天攒了 ${recent7} 星，和前 7 天一样稳`;
+ if (prior7 === 0 && recent7 === 0) {
+  summary = '准备开始记录属于自己的小收获';
+ } else if (prior7 === 0 && recent7 > 0) {
+  summary = `近 7 天已攒 ${recent7} 星，开了一个好头`;
+ } else if (diff > 0) {
+  summary = `近 7 天攒了 ${recent7} 星 · 比前 7 天多 ${diff} 星`;
+ } else if (diff < 0) {
+  summary = `近 7 天攒了 ${recent7} 星 · 按自己的节奏稳步攒星中`;
+ }
+ return { recent7, prior7, diff, summary };
+}
+
+/** Highest earning day in the current window (if >= 3 stars) to mark with a small celebration crown. */
+export function personalBestInWindow(points: EarnedStarDayBreakdown[]): { day: string; amount: number } | null {
+ let best: { day: string; amount: number } | null = null;
+ for (const p of points) {
+  if (p.amount >= 3 && (!best || p.amount >= best.amount)) {
+   best = { day: p.day, amount: p.amount };
+  }
+ }
+ return best;
 }

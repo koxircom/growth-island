@@ -4,8 +4,9 @@ const PREFIX = "growth-pending-v1:";
 const MAX_PENDING = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ACTIONS = new Set([
-  "checkin", "redeem","redeem_undo", "manual_star_grant", "manual_star_reverse",
+  "checkin", "redeem","redeem_undo", "manual_star_grant", "manual_star_reverse", "custom_badge_award",
   "star_deduct", "star_reverse", "device_time_start", "device_time_extend", "device_time_stop",
+  "play_timer_start", "play_switch_extend", "play_timer_finish_batch", "time_backfill_submit", "time_backfill_review",
 ]);
 export const isJournaledMutation = (action: string) => ACTIONS.has(action);
 export type PendingMutationHandle = Readonly<{ id: string; key: string | null }>;

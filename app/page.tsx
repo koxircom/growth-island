@@ -20,6 +20,7 @@ import {RuleSpeaker} from "./rule-speaker";
 import {rewardExplanation} from "@/lib/reward-explanation";
 import {HistoryProposalReview} from "./history-proposals";
 import {DeviceScheduleFields} from "./device-schedule-fields";
+import {deviceScheduleReason,deviceScheduleWindowRemainingSeconds} from "@/lib/device-schedule";
 import {RedemptionUndoNotice} from "./redemption-undo-notice";
 import {speakChildFeedback,primeChildVoice} from "@/lib/child-voice";
 import {ChildVoiceSettings} from "./child-voice-settings";
@@ -28,6 +29,7 @@ import {PendingMutationJournal,isJournaledMutation} from "@/lib/pending-mutation
 import {ParentAccountBook} from "./parent-account-book";
 import {GrowthStatistics} from "./growth-statistics";
 import {ChildHistory} from "./child-history";
+import {StatusChip} from "./status-chip";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Session } from "@/lib/client";
 import {
@@ -57,6 +59,10 @@ import {
   WifiOff,
   BookOpen,
   Gamepad2,
+  Tablet,
+  Tv,
+  History,
+  Minus,
   Backpack,
   Moon,
   Sun,
@@ -65,10 +71,22 @@ import {
   Circle,
   ShieldCheck,
   RefreshCw,
+  Award,
 } from "lucide-react";
 import { ChildStarBalance } from "./child-star-balance";
 import { ParentSwitchStatus } from "./parent-switch-status";
 import { ParentTvSettings } from "./parent-tv-settings";
+import { ParentFamilyInvites } from "./parent-family-invites";
+import { StarJarCard } from "./star-jar-card";
+import { BadgeWall } from "./badge-wall";
+import { CustomBadgeModal } from "./custom-badge-modal";
+import { HabitStreakPill } from "./habit-streak-pill";
+import { resolveHabitCheckButtonState } from "@/lib/habit-check-button";
+import { FlyingStars } from "./flying-stars";
+import { ThemeSwitcher } from "./theme-switcher";
+import { useTheme } from "./theme-provider";
+import { MinecraftGrassBlock, MinecraftStar } from "./minecraft-art";
+import { getPinnedWishId, PINNED_WISH_EVENT, PINNED_WISH_STORAGE_KEY, setPinnedWishId } from "@/lib/star-jar";
 import { serverClock } from "@/lib/server-clock";
 import { focusDurationSeconds } from "@/lib/focus-duration";
 import { validRecordDate } from "@/lib/record-date";
@@ -76,6 +94,8 @@ import { configured, auth, rpc, synchronizeServerClock } from "@/lib/client";
 import { createRequestId, withMutationLock } from "@/lib/mutation";
 import {
   balance, checkinHabitName,
+  formatTimezoneLabel,
+  formatAccountLabel,
   newestFirst, latestCheckin, visibleHabits, redemptionName, gameSecondsRemaining, habitIcon,
   Checkin,
   Child,
@@ -98,14 +118,40 @@ import {
 import { ChildAvatar, PhotoUpload } from "./child-photo";
 import { SavingsVaultCard } from "./savings-vault-card";
 import { redemptionSavingsImpact, SAVINGS_DROP_WARNING_VOICE } from "@/lib/savings-interest";
-import { APP_VERSION } from "@/lib/version";
+import { APP_GITHUB_URL, APP_VERSION } from "@/lib/version";
 import { Animal, Island } from "./art";
 import { GrowthGarden } from "./growth-garden";
 import { checkinFeedback, type GrowthFeedback } from "@/lib/growth-feedback";
+import { describePlayFinishOutcome } from "@/lib/play-agreement-outcome";
 import {enableCountdownSound} from "@/lib/countdown-audio";
+import { NativeTimerSync } from "./native-timer-sync";
 
 import {ParentStarRules,ChildStarRules,TimezoneStarNotice} from "./star-rules";
 import {TimeWallet,WalletCountdownBridge,DevicesPanel,ManualStarsForm} from "./wallet";
+import {switchActiveSessionForBinding,switchSessionView} from "@/lib/switch-wallet";
+import {switchChildStatusHint} from "@/lib/switch-status";
+import {
+  PlayBackfillDialog,
+  PlayChargeSummaryCard,
+  TimeBackfillReview,
+  PlayAgreementRateSettings,
+} from "./play-backfill-modal";
+import {
+  BACKFILL_HELP_VOICE,
+  DUAL_SYNC_HELP_VOICE,
+  FOCUS_MODE_HELP_VOICE,
+  PLAY_DURATION_PRESETS,
+  PLAY_MODE_HELP_VOICE,
+  PLAY_STARTED_VOICE,
+  TIMER_INTRO_VOICE,
+  describePlaySelectionSpeech,
+  formatPlayRate,
+  playDurationSeconds,
+  previewChildPlayCharge,
+  resolvedPlayRates,
+  timerActivityTitle,
+  type PlayActivityType,
+} from "@/lib/play-agreement";
 import { ParentHabitRules } from "./parent-habit-rules";
 import { habitTemplates } from "@/lib/habit-templates";
 import { rewardTemplates, rewardTemplateName } from "@/lib/reward-templates";
@@ -123,8 +169,11 @@ const icons: Record<string, typeof Star> = {
 };
 const dayNames = ["日", "一", "二", "三", "四", "五", "六"];
 const colors = ["#5b9c8c", "#de947c", "#85a7c5", "#ad9bc3"];
+const VALID_PAGES = new Set<Page>(["penalties", "home", "child", "timer", "growth", "rewards", "history", "parent"]);
 type Page = "penalties" | "home" | "child" | "timer" | "growth" | "rewards" | "history" | "parent";
 export default function App() {
+  const { theme, copy } = useTheme();
+  const isMc = theme === "minecraft";
   const [session, setSession] = useState<Session | null>(null),
     [authReady, setAuthReady] = useState(false),
     [data, setData] = useState<Dashboard | null>(null),
@@ -135,6 +184,7 @@ export default function App() {
     [busy, setBusy] = useState(false),
     [page, setPage] = useState<Page>("home"),
     [childId, setChildId] = useState(""),
+    [timerSyncBoth, setTimerSyncBoth] = useState(false),
     [date, setDate] = useState(""),
     [parentToken, setParentToken] = useState(""),
     [parentUntil, setParentUntil] = useState(0),
@@ -147,6 +197,9 @@ export default function App() {
   const [parentTab,setParentTab] = useState("children");
   const authGeneration = useRef(0);
   const snapshotVersion = useRef(0), previousToday = useRef(""), unlockVersion = useRef(0);
+  const checkinOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const deepLinkApplied = useRef(false);
+  const [pinnedWishId, setPinnedWishState] = useState<string | null>(null);
   const lock = useRef(false),
     reqs = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -163,7 +216,26 @@ export default function App() {
       setDashboardLoaded(true);
       setData(v?.family ? v : null);
       if (v?.family) {
-        setChildId((old) => old || v.children[0]?.id || "");
+        let initialChildId: string | null = null;
+        if (!deepLinkApplied.current && typeof window !== "undefined") {
+          deepLinkApplied.current = true;
+          const sp = new URLSearchParams(window.location.search);
+          const qView = sp.get("view") as Page | null;
+          const qChild = sp.get("child");
+          if (qChild && v.children.some((c) => c.id === qChild)) {
+            initialChildId = qChild;
+          }
+          if (qView && VALID_PAGES.has(qView)) {
+            setPage(qView);
+          }
+          if (sp.has("view") || sp.has("child")) {
+            const clean = new URL(window.location.href);
+            clean.searchParams.delete("view");
+            clean.searchParams.delete("child");
+            window.history.replaceState(window.history.state, "", clean.pathname + clean.search + clean.hash);
+          }
+        }
+        setChildId((old) => initialChildId || old || v.children[0]?.id || "");
         const nextToday = localDay(v.family.timezone, new Date(serverClock.now() ?? Date.now())), prior = previousToday.current;
         previousToday.current = nextToday;
         setDate((old) => !old || old === prior ? nextToday : old);
@@ -235,9 +307,10 @@ export default function App() {
     document.addEventListener("visibilitychange", v);
     window.addEventListener("focus", v);
     window.addEventListener("pageshow", v);
+    const hasPendingSwitch = Boolean((data?.switch_sessions || []).some((s) => s.pending || s.state === "pending"));
     const interval = setInterval(() => {
       if (session && !document.hidden) void load();
-    }, data?.tv_settings?.device_id || data?.switch_settings?.enabled ? 5000 : 30000);
+    }, hasPendingSwitch ? 1500 : data?.tv_settings?.device_id || data?.switch_settings?.enabled ? 5000 : 30000);
     return () => {
       window.removeEventListener("online", check);
       window.removeEventListener("offline", check);
@@ -246,7 +319,23 @@ export default function App() {
       window.removeEventListener("pageshow", v);
       clearInterval(interval);
     };
-  }, [session, load, data?.tv_settings?.device_id, data?.switch_settings?.enabled]);
+  }, [session, load, data?.tv_settings?.device_id, data?.switch_settings?.enabled, data?.switch_sessions]);
+  useEffect(() => {
+    setPinnedWishState(getPinnedWishId(childId));
+    const syncPinned = () => setPinnedWishState(getPinnedWishId(childId));
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === PINNED_WISH_STORAGE_KEY) syncPinned();
+    };
+    window.addEventListener(PINNED_WISH_EVENT, syncPinned);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(PINNED_WISH_EVENT, syncPinned);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [childId]);
+  useEffect(() => {
+    if (showUnlock) window.dispatchEvent(new CustomEvent("gi-voice-dismiss"));
+  }, [showUnlock]);
   useEffect(() => {
     if (!feedback) return;
     const timeout = setTimeout(() => setFeedback(null), 2600);
@@ -329,30 +418,56 @@ export default function App() {
         const approvedDeviceRedeem = redeemed?.status === "approved" && redeemedReward?.kind === "device_time";
         const switchAction = !!d.switch_settings?.enabled && (
           ((action === "device_time_start") && payload.device_id === d.switch_settings.device_id) ||
+          (action === "play_timer_start" && typeof payload.switch_binding_id === "string" && payload.switch_binding_id.length > 0) ||
+          action === "play_switch_extend" ||
           ((action === "device_time_extend" || action === "device_time_stop") && typeof payload.id === "string" && (d.switch_sessions || []).some(s => s.id === payload.id && s.device_id === d.switch_settings?.device_id))
         );
         const savedFeedback = action === "checkin"
           ? checkinFeedback(data?.checkins || [], d.checkins, payload.habit_id, payload.day)
           : null;
+        const playFinishOutcome =
+          action === "timer_finish" || action === "play_timer_finish_batch"
+            ? describePlayFinishOutcome(
+                data,
+                d,
+                action === "timer_finish"
+                  ? [String(payload.id || "")]
+                  : Array.isArray(payload.ids)
+                    ? payload.ids.map(String)
+                    : [],
+                Boolean(payload.kept_agreement),
+              )
+            : null;
         setToast(action === "redeem" ? "" : action === "redeem_undo" ? "已撤销兑换，星星已退回；如有未用时间也已收回。"
-          : switchAction && (action === "device_time_start" || action === "device_time_extend") ? "已提交，等待主机确认。"
-          : switchAction && action === "device_time_stop" ? "结束请求已提交，等待主机回执。"
+          : switchAction && (action === "device_time_start" || action === "device_time_extend" || action === "play_timer_start" || action === "play_switch_extend") ? "正在通知 Switch 主机…"
+          : switchAction && action === "device_time_stop" ? "已取消，时间已退回钱包。"
+          : action === "play_timer_start" ? (payload.kind === "focus" ? "已开始专注计时" : "已开始娱乐计时并记录扣减")
+          : playFinishOutcome ? playFinishOutcome.toast
+          : action === "time_backfill_submit" ? (payload.approve_now ? "已确认补记并扣除" : "已提交补记，等待家长确认")
+          : action === "time_backfill_withdraw" ? "已撤回补记申请"
+          : action === "time_backfill_review" ? (payload.approve ? "已确认补记并扣除" : "已退回补记申请")
+          : action === "play_rates_save" ? "娱乐约定扣星标准已保存"
+          : action === "custom_badge_award" ? "已颁发成长徽章并自动奖励星星！"
           : savedFeedback?.message || "已保存到家庭小岛");
         setFeedback(payload.day === previousToday.current ? savedFeedback : null);
         if (page !== "parent") {
-          const childMessage = savedFeedback?.message || (switchAction ? ({
-            device_time_start: "已提交，等待主机确认。",
-            device_time_extend: "已提交追加，等待主机确认。",
-            device_time_stop: "已提交结束请求，等待主机回执。",
+          const childMessage = savedFeedback?.message || playFinishOutcome?.voice || (switchAction ? ({
+            device_time_start: "正在通知 Switch 主机。",
+            play_timer_start: "正在通知 Switch，连上后就能开始玩啦。",
+            play_switch_extend: "正在给 Switch 加时间。",
+            device_time_extend: "正在给 Switch 加时间。",
+            device_time_stop: "已经帮你取消并退回时间啦。",
           } as Record<string,string>)[action] : ({
             redeem: switchRedeem ? "Switch余额已累加，不会立即启动。" : tvRedeem ? "兑换成功，电视时间已经存好啦，准备好再开始使用。" : approvedDeviceRedeem ? "兑换成功，时间已经存好啦，准备好再开始使用。" : "愿望已经提交啦，等家长确认后就能使用。",
             history_submit: '已经交给家长确认啦，星星暂时不变。',
             history_withdraw: '这次申请已经撤回啦。',
             undo_checkin: "这次记录已经撤销，可以重新来。",
             timer_start: payload.kind === "focus" ? "准备好啦，先专心做这一小段吧。" : "计时开始啦，记得按约定结束哦。",
+            play_timer_start: payload.kind === "focus" ? "准备好啦，先专心做这一小段吧。" : PLAY_STARTED_VOICE,
             timer_pause: "已经暂停，休息一下也没关系。",
             timer_resume: "我们继续这一小段吧。",
-            timer_finish: "这段时间已经记下啦，伸个懒腰吧。",
+            time_backfill_submit: "已经交给家长确认啦，星星暂时不变。",
+            time_backfill_withdraw: "这次申请已经撤回啦。",
           } as Record<string,string>)[action]);
           if (childMessage) speakChildFeedback(childMessage);
         }
@@ -360,11 +475,12 @@ export default function App() {
       } catch (e) {
         if (generation !== authGeneration.current) return;
         const message = safeError(e);
-        setError(/switch_schedule_unsupported/.test(message) ? "Switch暂不支持设备允许时段，已暂停发送和追加；请让家长关闭该设备的允许时段设置，或等待主机端支持。" : message);
+        setError(message);
         if (page !== "parent") {
           speakChildFeedback(!navigator.onLine ? "网络暂时断开了，别着急，联网后再试一次。"
             : /星星不足|insufficient_stars/.test(message) ? "星星还不够，慢慢积累就好。"
             : /时间不足|insufficient_device_time/.test(message) ? "可用时间还不够，先去奖励小屋看看吧。"
+            : /允许时段|超过允许时段|device_outside_allowed_time|device_time_exceeds_window/.test(message) ? "现在不在允许玩游戏的时段内，或者时间超出了约定结束时间，先休息一下吧。"
             : /冷却|休息|cooldown/.test(message) ? "现在是休息时间，休息好了再来吧。"
             : /parent|token|PIN|家长/i.test(message) ? "这一步需要家长帮忙，我们请家长来看看。"
             : "这次操作还没确认成功，别着急，看看提示再试一次。");
@@ -384,6 +500,7 @@ export default function App() {
   const activeMobileNavPage = page === "child" || page === "history" ? "home" : page;
 
   function nav(p: Page) {
+    window.dispatchEvent(new CustomEvent("gi-voice-dismiss"));
     if (p === "parent" && !parentToken) {
       unlockDestination.current = "parent";
       setShowUnlock(true);
@@ -397,7 +514,82 @@ export default function App() {
     data?.children.find((c) => c.id === childId) || data?.children[0];
   const today = data ? localDay(data.family.timezone, new Date(serverClock.now() ?? Date.now())) : "";
   const selectedDay = date || today;
+  const activeChildId = current?.id || "";
+  async function undoHabitCheckins(items: Checkin[]) {
+    if (!items.length) return;
+    const ordered = newestFirst(items, (c) => c.created_at);
+    const generation = authGeneration.current;
+    return withMutationLock(
+      lock,
+      (value) => {
+        if (generation === authGeneration.current) setBusy(value);
+      },
+      async () => {
+        if (page !== "parent") primeChildVoice();
+        snapshotVersion.current++;
+        setLoading(false);
+        setError("");
+        try {
+          let undoneCount = 0;
+          for (const item of ordered) {
+            const d = await rpc<Dashboard>("family_mutate", {
+              p_action: "undo_checkin",
+              p_payload: { id: item.id },
+              p_request_id: createRequestId(),
+              p_parent_token: parentToken || null,
+            });
+            if (generation !== authGeneration.current) return;
+            snapshotVersion.current++;
+            setData(d);
+            setDashboardLoaded(true);
+            undoneCount++;
+          }
+          setToast(undoneCount > 1 ? `已撤销今日 ${undoneCount} 次打卡` : "已保存到家庭小岛");
+          setFeedback(null);
+          if (page !== "parent") {
+            speakChildFeedback("这次记录已经撤销，可以重新来。");
+          }
+        } catch (e) {
+          if (generation !== authGeneration.current) return;
+          const message = safeError(e);
+          setError(message);
+          if (page !== "parent") {
+            speakChildFeedback(
+              !navigator.onLine
+                ? "网络暂时断开了，别着急，联网后再试一次。"
+                : /parent|token|PIN|家长/i.test(message)
+                  ? "这一步需要家长帮忙，我们请家长来看看。"
+                  : "这次操作还没确认成功，别着急，看看提示再试一次。",
+            );
+          }
+          const parentUnlockRequired =
+            typeof e === "object" &&
+            e !== null &&
+            "message" in e &&
+            (e.message === "parent_required" || e.message === "spent_stars_requires_parent");
+          if (parentUnlockRequired) {
+            setParentToken("");
+            setShowUnlock(true);
+          }
+        }
+      },
+    );
+  }
+  useEffect(() => {
+    setPinnedWishState(activeChildId ? getPinnedWishId(activeChildId) : null);
+    const sync = () => setPinnedWishState(activeChildId ? getPinnedWishId(activeChildId) : null);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === PINNED_WISH_STORAGE_KEY) sync();
+    };
+    window.addEventListener(PINNED_WISH_EVENT, sync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(PINNED_WISH_EVENT, sync);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [activeChildId]);
   function selectChild(id: string, p: Page = "child") {
+    window.dispatchEvent(new CustomEvent("gi-voice-dismiss"));
     setFeedback(null);
     setChildId(id);
     setDate(today);
@@ -504,21 +696,21 @@ export default function App() {
           }}
         >
           <span className="brand-icon">
-            <Leaf size={25} />
+            {isMc ? <MinecraftGrassBlock size={26} /> : <Leaf size={25} />}
           </span>
           <div>
-            成长小岛<small>GROW A LITTLE, EVERY DAY</small>
+            {copy.brandName}<small>{copy.brandSub}</small>
           </div>
         </a>
-        <p className="nav-label">我们的成长旅程</p>
+        <p className="nav-label">{copy.navGroupLabel}</p>
         <nav>
           {(
             [
-              { p: "home", i: Home, t: "家庭首页" },
-              { p: "timer", i: TimerIcon, t: "专注与游戏" },
-              { p: "growth", i: TrendingUp, t: "双人成长" },
-              { p: "rewards", i: Gift, t: "奖励小屋" },
-              { p: "penalties", i: ShieldCheck, t: "惩罚" },
+              { p: "home", i: Home, t: copy.homeNav },
+              { p: "timer", i: TimerIcon, t: copy.timerNav },
+              { p: "growth", i: TrendingUp, t: copy.growthNav },
+              { p: "rewards", i: Gift, t: copy.rewardsNav },
+              { p: "penalties", i: ShieldCheck, t: copy.penaltiesNav },
             ] as const
           ).map((n) => (
             <button
@@ -533,7 +725,7 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-children">
-          <p className="nav-label">小岛居民</p>
+          <p className="nav-label">{copy.childrenSectionLabel}</p>
           {data.children.map((c) => (
             <button
               key={c.id}
@@ -553,17 +745,20 @@ export default function App() {
           <div className="kind-note">
             <Heart size={19} />
             <p>
-              不和别人比，
+              {copy.kindNote[0]}
               <br />
-              只看自己的小进步。
+              {copy.kindNote[1]}
             </p>
+          </div>
+          <div className="sidebar-theme-row">
+            <ThemeSwitcher compact />
           </div>
           <button
             className={`nav-item ${page === "parent" ? "active" : ""}`}
             onClick={() => nav("parent")}
           >
             <Settings size={20} />
-            家长空间
+            {copy.parentNav}
             <Lock size={14} />
           </button>
         </div>
@@ -576,42 +771,44 @@ export default function App() {
             <strong>
               {
                 {
-                  home: "家庭首页",
-                  child: current?.nickname || "个人小岛",
-                  timer: "专注与游戏",
-                  growth: "双人成长",
-                  rewards: "奖励小屋",
-                  penalties: "惩罚",
-                  parent: "家长空间",
+                  home: copy.homeNav,
+                  child: current?.nickname || copy.childCardSub,
+                  timer: copy.timerNav,
+                  growth: copy.growthNav,
+                  rewards: copy.rewardsNav,
+                  penalties: copy.penaltiesNav,
+                  parent: copy.parentNav,
                   history: "成长记录",
                 }[page]
               }
             </strong>
           </span>
           <div className="top-actions">
-            <button className="secondary review-shortcut" aria-label={`待确认 ${pendingReviewCount(data)} 项`} disabled={busy} onClick={()=>{setParentTab("review");nav("parent");}}>待确认<PendingBadge count={pendingReviewCount(data)}/></button>
-            <ChildVoiceSettings/>
-            <span className="cloud-state">
-              <span />
-              {online ? "家庭服务器" : "离线"}
-            </span>
-            <button
-              className="icon-button"
-              title="刷新记录"
-              aria-label="刷新记录"
-              onClick={() => load()}
+            {pendingReviewCount(data) > 0 && (
+              <button className="secondary review-shortcut" aria-label={`待确认 ${pendingReviewCount(data)} 项`} disabled={busy} onClick={()=>{setParentTab("review");nav("parent");}}>待确认<PendingBadge count={pendingReviewCount(data)}/></button>
+            )}
+            <a
+              className="world-entry-btn topbar-world-btn"
+              href={(current || data.children[0]) ? `/world/index.html?child=${encodeURIComponent((current || data.children[0]).id)}&v=${APP_VERSION}` : `/world/index.html?v=${APP_VERSION}`}
+              aria-label="进入方块世界"
+              title={(current || data.children[0]) ? `进入 ${(current || data.children[0]).nickname} 的方块世界` : "进入方块世界"}
             >
-              <RefreshCw size={18} />
-            </button>
+              <span className="topbar-world-full">进入方块世界 ⛏</span>
+              <span className="topbar-world-short" aria-hidden="true">方块世界 ⛏</span>
+            </a>
+            <ThemeSwitcher />
+            <ChildVoiceSettings/>
+            <StatusChip online={online} />
             <button
               className={"parent-pill "+(parentToken?"parent-unlocked":"parent-locked")}
+              aria-label={parentToken ? "已解锁家长权限 · 点击锁定" : "已锁定 · 点击解锁家长权限"}
               disabled={busy}
               onClick={() =>
                 parentToken ? void lockParent() : (unlockDestination.current = "parent", setShowUnlock(true))
               }
             >
-              <Lock size={17} />
-              {parentToken ? "已解锁 · 点击锁定" : "已锁定 · 家长解锁"}
+              <Lock size={16} />
+              <span>{parentToken ? "锁定家长" : "家长解锁"}</span>
             </button>
           </div>
         </header>
@@ -636,7 +833,7 @@ export default function App() {
               <div>
                 <span className="eyebrow">每一小步，都闪闪发光</span>
                 <h1>
-                  欢迎回到成长小岛 <span className="sun-mark">☀</span>
+                  欢迎回到{copy.brandName} <span className="sun-mark">{isMc ? "⛏" : "☀"}</span>
                 </h1>
                 <p>不着急，今天也按照自己的节奏慢慢长大。</p>
               </div>
@@ -648,27 +845,27 @@ export default function App() {
             </div>
             <section className="hero">
               <div className="hero-copy">
-                <span className="pill">✦ 今日探险已开启</span>
+                <span className="pill">{copy.heroPill}</span>
                 <h2>
-                  小小的坚持，
+                  {copy.heroTitle[0]}
                   <br />
-                  会长成大大的力量。
+                  {copy.heroTitle[1]}
                 </h2>
                 <p>
-                  选择自己的小岛，开始今天的小任务。
+                  {copy.heroBody[0]}
                   <br />
-                  每一次主动尝试，都值得被看见。
+                  {copy.heroBody[1]}
                 </p>
                 <div className="hero-foot">
-                  <span className="tiny-stars">✧ ✦ ✧</span>
-                  成长没有比赛，每个人都有自己的光。
+                  <span className="tiny-stars">{isMc ? "◆ ✦ ◆" : "✧ ✦ ✧"}</span>
+                  {copy.heroFoot}
                 </div>
               </div>
               <Island />
             </section>
             <SectionTitle
-              title="今天，去谁的小岛？"
-              sub="两个独立的空间，两段各自精彩的旅程"
+              title={copy.homePickTitle}
+              sub={copy.homePickSub}
             />
             <div className="children-grid">
               {data.children.map((c) => (
@@ -726,14 +923,15 @@ export default function App() {
                 <ChildAvatar child={current} size={80} />
                 <div>
                   <h1 className="child-island-name">{current.nickname}</h1>
-                  <p className="child-island-slogan">今天也有小小的进步</p>
+                  <p className="child-island-slogan">{copy.childSlogan}</p>
                   
                 </div>
               </div>
-              <div className="star-badge" aria-label={current.nickname+"的可用星星："+balance(data,current.id)}>
-                <Star fill="currentColor" size={22} />
-                {balance(data, current.id)}
-
+              <div className="child-heading-actions">
+                <div className="star-badge" aria-label={current.nickname+"的可用星星："+balance(data,current.id)}>
+                  {isMc ? <MinecraftStar size={22} /> : <Star fill="currentColor" size={22} />}
+                  {balance(data, current.id)}
+                </div>
               </div>
             </div>
             <div className="child-layout">
@@ -788,11 +986,12 @@ export default function App() {
                             c.status === "pending",
                         );
                         const finished = approved.length >= h.target_count;
-                        const undoLatest = () => {
-                          if(!online){speakChildFeedback("网络暂时断开了，联网后再打卡，你的努力没有白费。");return;}
-                          const latest=latestCheckin([...approved,...pending]);
-                          if(latest)void mutate("undo_checkin",{id:latest.id});
-                        };
+                        const btnState = resolveHabitCheckButtonState({
+                          name: h.name,
+                          targetCount: h.target_count,
+                          approvedCount: approved.length,
+                          pendingCount: pending.length,
+                        });
                         return (
                           <article
                             key={h.id}
@@ -824,20 +1023,27 @@ export default function App() {
                                   </span>
                                 )}
                               </p>
+                              <HabitStreakPill data={data} childId={current.id} habit={h} day={selectedDay} today={today}/>
                             </div>
                               <div className="habit-check-actions">
-                              {approved.length + pending.length < h.target_count &&
-                              <button type="button" className="check-button habit-check-action" aria-label={`去打卡${h.name}`} disabled={busy} aria-disabled={!online} data-explainable={!online} onClick={()=>{
+                              {btnState.mode === "checkin" ? (
+                              <button type="button" className={`check-button habit-check-action${btnState.isPartial ? " is-partial" : ""}`} aria-label={btnState.ariaLabel} disabled={busy} aria-disabled={!online} data-explainable={!online} onClick={(e)=>{
                                 if(!online){speakChildFeedback("网络暂时断开了，联网后再打卡，你的努力没有白费。");return;}
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                checkinOriginRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
                                 void mutate("checkin",{habit_id:h.id,day:selectedDay});
-                              }}><Circle size={20}/><span>去打卡</span></button>}
-                              {(approved.length>0||pending.length>0)&&
-                              <button type="button" className={`check-button habit-check-status habit-check-toggle ${pending.length&&!finished?'awaiting':'done-label'}`}
-                                aria-label={`${pending.length&&!finished?'待确认':'已打卡'}，点击撤销最近一次：${h.name}`}
-                                disabled={busy} aria-disabled={!online} data-explainable={!online} onClick={undoLatest}>
-                                {pending.length&&!finished?<TimerIcon size={20}/>:<CheckCircle2 size={20}/>}
-                                <span>{pending.length&&!finished?'待确认':approved.length<h.target_count?`已打卡 ${approved.length}`:'已打卡'}</span>
-                              </button>}
+                              }}><Circle size={18}/><span>{btnState.label}</span></button>
+                              ) : (
+                              <button type="button" className={`check-button habit-check-status habit-check-toggle ${btnState.tone==="awaiting"?'awaiting':'done-label'}`}
+                                aria-label={btnState.ariaLabel}
+                                disabled={busy} aria-disabled={!online} data-explainable={!online} onClick={()=>{
+                                  if(!online){speakChildFeedback("网络暂时断开了，联网后再打卡，你的努力没有白费。");return;}
+                                  void undoHabitCheckins([...approved,...pending]);
+                                }}>
+                                {btnState.tone==="awaiting"?<TimerIcon size={18}/>:<CheckCircle2 size={18}/>}
+                                <span>{btnState.label}</span>
+                              </button>
+                              )}
                               </div>
                           </article>
                         );
@@ -856,35 +1062,79 @@ export default function App() {
                   done={approvedActivityCount(data,current.id,today)}
                   rest={progress(data, current.id, today).rest}
                   feedback={feedback} onFocus={() => nav("timer")} />
+                <StarJarCard data={data} child={current} onGoRewards={() => nav("rewards")} />
+                <BadgeWall
+                  data={data}
+                  child={current}
+                  today={today}
+                  compact
+                  allowCelebration
+                  onAwardCustomBadge={parentToken ? () => setModal({ kind: "customBadge", item: { child_id: current.id } }) : undefined}
+                />
                 <div className="child-sidebar-stats">
                   <GrowthCards data={data} child={current} today={today} />
                 </div>
               </div>
             </div>
-            <TimeWallet data={data} child={current} busy={busy} mutate={mutate}/>
+            <TimeWallet data={data} child={current} busy={busy} mutate={mutate} parentUnlocked={!!parentToken}/>
             <ChildStarRules key={current.id} data={data} child={current}/>
           </>
         )}
         {page === "timer" && current && (
           <>
-            <div className="heading">
+            <div className="heading timer-page-heading">
               <div>
-                <span className="eyebrow">练习掌握自己的节奏</span>
-                <h1>专注一会儿，也好好休息</h1>
+                <span className="eyebrow">自己定时间，学会掌控节奏</span>
+                <div className="timer-heading-title">
+                  <h1>专注一会儿，也好好休息</h1>
+                  <RuleSpeaker label="时间页面" text={TIMER_INTRO_VOICE} />
+                </div>
                 <p>
-                  计时根据真实时间记录。切换页面或锁屏后，回来可以继续查看。
+                  可以选专注，也能选平板、Switch、电视机，并支持两个孩子同步计时；时间数据真实留在数据库里。
                 </p>
               </div>
-              <ChildSelect
-                children={data.children}
-                value={current.id}
-                onChange={(id) => setChildId(id)}
-              />
+              <div className="timer-mode-switcher">
+                <nav className="child-quick-switch timer-child-switch" aria-label="选择计时孩子">
+                  {data.children.map((c) => (
+                    <button
+                      type="button"
+                      key={c.id}
+                      aria-pressed={!timerSyncBoth && c.id === current.id}
+                      onClick={() => {
+                        setTimerSyncBoth(false);
+                        setChildId(c.id);
+                      }}
+                    >
+                      <ChildAvatar child={c} size={28} />
+                      <span>{c.nickname}</span>
+                    </button>
+                  ))}
+                  {data.children.length > 1 && (
+                    <button
+                      type="button"
+                      aria-pressed={timerSyncBoth}
+                      onClick={() => setTimerSyncBoth(true)}
+                    >
+                      <Users size={18} />
+                      <span>两个孩子一起</span>
+                    </button>
+                  )}
+                </nav>
+                {data.children.length > 1 && (
+                  <RuleSpeaker label="同步计时" text={DUAL_SYNC_HELP_VOICE} />
+                )}
+              </div>
             </div>
             <TimerView
-              key={current.id}
+              key={`${current.id}:${timerSyncBoth ? "both" : "single"}`}
               error={error}
               child={current}
+              syncBoth={timerSyncBoth && data.children.length > 1}
+              onSwitchSync={(nextBoth, targetChildId) => {
+                setTimerSyncBoth(nextBoth);
+                if (targetChildId) setChildId(targetChildId);
+              }}
+              parentUnlocked={!!parentToken}
               data={data}
               busy={busy}
               mutate={mutate}
@@ -920,29 +1170,42 @@ export default function App() {
             <div className="heading">
               <div>
                 <span className="eyebrow">把努力变成温暖的约定</span>
-                <h1>奖励小屋</h1>
+                <h1>{copy.rewardHeading}</h1>
                 <p>{data.switch_settings?.enabled?"设备时间奖励兑换后自动到账；Switch兑换只累加钱包余额，不会立即启动。活动奖励由家长确认。":"时间奖励兑换后自动到账；活动奖励由家长确认。"}</p>
               </div>
 
             </div>
             <div className="reward-banner">
-              <Star size={33} fill="currentColor" />
+              {theme === "minecraft" ? <MinecraftStar size={33} variant="diamond" /> : <Star size={33} fill="currentColor" />}
               <div>
                 <h2>{balance(data, current.id)} 颗星星</h2>
                 <p>{current.nickname}的可用星星 · 每一点努力都算数</p>
               </div>
             </div>
-            <TimeWallet data={data} child={current} busy={busy} mutate={mutate}/>
+            <TimeWallet data={data} child={current} busy={busy} mutate={mutate} parentUnlocked={!!parentToken}/>
             <ChildStarRules key={current.id} data={data} child={current}/>
-            <RewardShelf key={`reward-shelf:${current.id}`} rewards={data.rewards} childId={current.id} available={balance(data,current.id)} renderReward={(r) => (
-                  <article className="reward-card" key={r.id}>
+            <RewardShelf key={`reward-shelf:${current.id}`} rewards={data.rewards} childId={current.id} available={balance(data,current.id)} devices={data.devices} tvSettings={data.tv_settings} switchSettings={data.switch_settings} renderReward={(r) => {
+                  const isPinned = pinnedWishId === r.id;
+                  return (
+                  <article className={`reward-card${isPinned ? " is-pinned-wish" : ""}`} key={r.id}>
                     <RewardArt reward={r} settings={data}/>
                     <div className="reward-title"><h3>{r.name}</h3><RuleSpeaker label={r.name} text={rewardExplanation(r,{tv:data.tv_settings?.device_id,switch:data.switch_settings?.enabled?data.switch_settings.device_id:null})}/></div>
                     {r.kind === "device_time" && <p>{Math.floor(Number(r.duration_seconds)/60)} 分钟 · 存入余额，准备好再用</p>}
                     <p>
-                      <Star size={15} fill="currentColor" /> {r.cost} 颗星星
+                      {theme === "minecraft" ? <MinecraftStar size={15} /> : <Star size={15} fill="currentColor" />} {r.cost} 颗星星
                     </p>
                     <RewardStarProgress available={balance(data,current.id)} cost={r.cost}/>
+                    <button
+                      type="button"
+                      className={`wish-pin-btn${isPinned ? " is-pinned" : ""}`}
+                      onClick={() => {
+                        const next = isPinned ? null : r.id;
+                        setPinnedWishId(current.id, next);
+                        setPinnedWishState(next);
+                      }}
+                    >
+                      {isPinned ? "已设为小目标 ★" : "设为小目标"}
+                    </button>
                     <button
                       disabled={busy}
                       aria-disabled={balance(data, current.id) < r.cost}
@@ -964,7 +1227,8 @@ export default function App() {
                         : "许下这个小愿望"}
                     </button>
                   </article>
-                )}/>
+                  );
+                }}/>
             <section className="panel">
               <h2>我的愿望记录</h2>
               {data.redemptions.filter((r) => r.child_id === current.id)
@@ -1011,20 +1275,32 @@ export default function App() {
           />
         )}
         <footer className="footer">
-          <Leaf size={15} />
-          成长小岛 · v{APP_VERSION} · 让成长回到每一个温暖的日常
-          <span>只记录必要信息 · 数据属于你的家庭</span>
+          {theme === "minecraft" ? <MinecraftGrassBlock size={16} /> : <Leaf size={15} />}
+          <span className="footer-brand">{copy.footerBrand}</span>
+          <span className="footer-sep" aria-hidden="true">·</span>
+          <a
+            className="footer-version footer-version-link"
+            href={APP_GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="在 GitHub 打开成长小岛项目"
+          >
+            v{APP_VERSION}
+          </a>
+          <span className="footer-sep" aria-hidden="true">·</span>
+          <span className="footer-motto">{copy.footerMotto}</span>
+          <span className="footer-privacy">只记录必要信息 · 数据属于你的家庭</span>
         </footer>
       </main>
       <nav className="mobile-nav" aria-label="主要导航">
         {(
           [
-            { p: "home", i: Home, t: "首页" },
-            { p: "timer", i: TimerIcon, t: "计时" },
-            { p: "growth", i: TrendingUp, t: "成长" },
-            { p: "rewards", i: Gift, t: "奖励" },
-            { p: "penalties", i: ShieldCheck, t: "惩罚" },
-            { p: "parent", i: Settings, t: "家长" },
+            { p: "home", i: Home, t: copy.mobileHomeNav },
+            { p: "timer", i: TimerIcon, t: copy.mobileTimerNav },
+            { p: "growth", i: TrendingUp, t: copy.mobileGrowthNav },
+            { p: "rewards", i: Gift, t: copy.mobileRewardsNav },
+            { p: "penalties", i: ShieldCheck, t: copy.mobilePenaltiesNav },
+            { p: "parent", i: Settings, t: copy.mobileParentNav },
           ] as const
         ).map((n) => (
           <button
@@ -1116,9 +1392,12 @@ export default function App() {
         </div>
       )}
       {feedback && !feedback.pending && feedback.childId === current?.id && page === "child" && (
-        <div className="celebration" aria-hidden="true">
-          ✦ ✧ ⭐ ✧ ✦
-        </div>
+        <>
+          <FlyingStars triggerKey={feedback.key} origin={checkinOriginRef.current} />
+          <div className="celebration" aria-hidden="true">
+            {theme === "minecraft" ? "⛏ ✦ 💎 ✦ ⛏" : "✦ ✧ ⭐ ✧ ✦"}
+          </div>
+        </>
       )}
     </div>
   );
@@ -1160,15 +1439,16 @@ function ChildDayHabitList({
 }
 
 function AuthShell({ children }: { children: React.ReactNode }) {
+  const { theme, copy } = useTheme();
   return (
     <div className="auth-page">
       <div className="auth-visual">
         <a className="brand">
           <span className="brand-icon">
-            <Leaf />
+            {theme === "minecraft" ? <MinecraftGrassBlock size={22} /> : <Leaf />}
           </span>
           <div>
-            成长小岛<small>GROW A LITTLE, EVERY DAY</small>
+            {copy.brandName}<small>{copy.brandSub}</small>
           </div>
         </a>
         <h1>
@@ -1190,23 +1470,50 @@ function AuthShell({ children }: { children: React.ReactNode }) {
 }
 function Login() {
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const [mode,setMode]=useState<"login"|"register">("login");
  const [setup,setSetup]=useState<{configured:boolean;open:boolean}|null>(null);
  useEffect(()=>{fetch("/api/auth/setup",{cache:"no-store"}).then(async r=>{const v=await r.json().catch(()=>null);if(!r.ok||!v)throw Error();return v;}).then(setSetup).catch(()=>setMessage("暂时无法连接，请刷新重试。"));},[]);
  const first=setup && !setup.configured;
+ const isRegister=!first && mode==="register";
  return <AuthShell>
  <span className="eyebrow">欢迎来到家庭小岛</span>
- <h1>{first?"设置你的家庭密码":"进入你的家庭小岛"}</h1>
- <p>{first?"设置一次，以后只需输入密码。":"由家长输入密码，再让孩子选择自己的空间。"}</p>
+ <h1>{first?"设置你的家庭密码":isRegister?"受邀创建新家庭小岛":"进入你的家庭小岛"}</h1>
+ <p>{first?"设置一次，以后只需输入密码。":isRegister?"填写好友家长发来的邀请码，创建独立隔离的家庭空间。":"家长登录后即可管理习惯与星星；朋友家庭请填写自己的家庭账号。"}</p>
+ {!first&&<div className="parent-tabs" style={{marginBottom:14,gridTemplateColumns:"repeat(2, minmax(0, 1fr))"}}>
+  <button type="button" className={mode==="login"?"active":""} onClick={()=>{setMode("login");setMessage("");}}>登录已有家庭</button>
+  <button type="button" className={mode==="register"?"active":""} onClick={()=>{setMode("register");setMessage("");}}>使用邀请码创建家庭</button>
+ </div>}
  {first&&!setup.open?<div className="notice">首次设置入口暂未开放，请联系管理员开启。</div>:
+ isRegister?<form onSubmit={async e=>{e.preventDefault();if(busy)return;setBusy(true);setMessage("");const f=new FormData(e.currentTarget);
+ try{
+  const {error}=await auth.registerWithInvite({
+   inviteCode:String(f.get("inviteCode")||"").trim(),
+   account:String(f.get("account")||"").trim(),
+   familyName:String(f.get("familyName")||"").trim(),
+   childNickname:String(f.get("childNickname")||"").trim(),
+   password:String(f.get("password")||""),
+   confirmation:String(f.get("confirmation")||""),
+  });
+  if(error)throw error;
+ }catch(e){setMessage(safeError(e));}finally{setBusy(false);}}}>
+  <Field label="邀请码"><input type="text" name="inviteCode" required maxLength={32} placeholder="如 ISLAND-XXXX-XXXX"/></Field>
+  <Field label="家庭账号"><input type="text" name="account" required maxLength={64} autoComplete="username" placeholder="3–32 位字母/数字或邮箱"/></Field>
+  <Field label="家庭名称"><input type="text" name="familyName" required maxLength={40} placeholder="如 小宇家的成长小岛"/></Field>
+  <Field label="第一位孩子昵称"><input type="text" name="childNickname" required maxLength={20} placeholder="如 小宇"/></Field>
+  <Field label="登录密码（至少 6 位）"><input type="password" name="password" required minLength={6} maxLength={128} autoComplete="new-password"/></Field>
+  <Field label="确认密码"><input type="password" name="confirmation" required minLength={6} maxLength={128} autoComplete="new-password"/></Field>
+  <button className="primary" disabled={busy}>{busy?"正在创建…":"验证邀请码并创建小岛"}<ArrowRight size={18}/></button>
+ </form>:
  <form onSubmit={async e=>{e.preventDefault();if(busy)return;setBusy(true);setMessage("");const f=new FormData(e.currentTarget);
- try{const password=String(f.get("password"));if(first)await auth.setup(password,String(f.get("confirmation")));else {const {error}=await auth.signInWithPassword({password});if(error)throw error;}}
+ try{const password=String(f.get("password"));const account=String(f.get("account")||"").trim();if(first)await auth.setup(password,String(f.get("confirmation")));else {const {error}=await auth.signInWithPassword({...(account?{account}:{}),password});if(error)throw error;}}
  catch(e){setMessage(safeError(e));}finally{setBusy(false);}}}>
+ {!first&&<Field label="家庭账号（本家主账号可留空）"><input type="text" name="account" maxLength={254} autoComplete="username" placeholder="朋友家庭请填写账号；本家可留空"/></Field>}
  <Field label={first?"设置密码":"家庭密码"}><input type="password" name="password" required maxLength={128} autoComplete={first?"new-password":"current-password"} placeholder="输入你自己的密码"/></Field>
  {first&&<Field label="再输入一次"><input type="password" name="confirmation" required maxLength={128} autoComplete="new-password"/></Field>}
  <button className="primary" disabled={busy||!setup}>{busy?"正在连接…":first?"设置并进入小岛":"进入成长小岛"}<ArrowRight size={18}/></button>
  </form>}
  {message&&<div role="status" className="notice">{message}</div>}
- <p className="small">不需要邮箱。密码不要求数字、符号或组合，请勿使用其他重要账号的密码。</p>
+ <p className="small">{isRegister?"每个邀请码仅限受邀家庭注册，数据、星星与硬件设备完全独立隔离。":"不需要公开个人隐私信息。请勿使用其他重要账号的密码。"}</p>
  <p className="auth-foot"><ShieldCheck size={16}/>只使用孩子昵称，不需要生日、学校或照片。</p>
  </AuthShell>;
 }
@@ -1296,6 +1603,7 @@ function ChildCard({
   today: string;
   onClick: () => void;
 }) {
+  const { theme, copy } = useTheme();
   const p = progress(data, c.id, today);
   const earnedVisible = ledgerVisibleForChild(data.ledger_read_scope, c.id);
   const earnedToday = effectiveEarnedStarDays(data, c.id, today, 1)[0].amount;
@@ -1308,16 +1616,16 @@ function ChildCard({
       <div className="child-card-top">
         <ChildAvatar child={c} size={92} />
         <div>
-          <span className="small-label">我的成长小岛</span>
+          <span className="small-label">{copy.childCardSub}</span>
           <h2>
             {c.nickname}
-            <span className="level-badge">探索者</span>
+            <span className="level-badge">{copy.childBadgeLabel}</span>
           </h2>
-          <p>今天，也来点亮一颗小星星吧</p>
+          <p>{copy.childSlogan}</p>
         </div>
         <ArrowRight className="card-arrow" size={22} />
       </div>
-      <div className="child-today-earned" title={earnedVisible?"按家庭时区统计今天实际到账且未撤销的收获；含今天批准的历史补卡，不含待审批、兑换消费或退款。":"这个孩子的星星账目当前没有读取权限，所以不显示数字；不要把看不到当成 0 颗星。"} aria-label={earnedVisible?`${c.nickname}今日收获 ${earnedToday} 颗星`:`${c.nickname}今日收获暂不可见`}><Star fill="currentColor" size={22} aria-hidden="true"/><span className="child-earned-copy"><span>今日收获</span><span className="child-earned-amount">{earnedVisible?<><strong>{earnedToday}</strong> 颗星</>:<><strong className="child-earned-unknown">—</strong><span className="child-earned-unknown-note">解锁后可见</span></>}</span></span></div>
+      <div className="child-today-earned" title={earnedVisible?"按家庭时区统计今天实际到账且未撤销的收获；含今天批准的历史补卡，不含待审批、兑换消费或退款。":"这个孩子的星星账目当前没有读取权限，所以不显示数字；不要把看不到当成 0 颗星。"} aria-label={earnedVisible?`${c.nickname}今日收获 ${earnedToday} 颗星`:`${c.nickname}今日收获暂不可见`}>{theme === "minecraft" ? <MinecraftStar size={22} /> : <Star fill="currentColor" size={22} aria-hidden="true"/>}<span className="child-earned-copy"><span>今日收获</span><span className="child-earned-amount">{earnedVisible?<><strong>{earnedToday}</strong> 颗星</>:<><strong className="child-earned-unknown">—</strong><span className="child-earned-unknown-note">解锁后可见</span></>}</span></span></div>
       <div className="child-progress">
         <span>{p.rest ? "今天是休息日" : p.total ? "今日日常目标" : "今天没有日常目标"}</span>
         <strong>{p.rest ? "🌿" : `${p.done} / ${p.total}`}</strong>
@@ -1327,11 +1635,11 @@ function ChildCard({
       </div>
       <div className="child-card-footer">
         <span>
-          <Star fill="currentColor" size={16} />
+          {theme === "minecraft" ? <MinecraftStar size={16} /> : <Star fill="currentColor" size={16} />}
           {balance(data, c.id)} 颗可用星星
         </span>
         <span className="enter-link">
-          进入我的小岛 <ArrowRight size={15} />
+          {copy.childEnterLabel} <ArrowRight size={15} />
         </span>
       </div>
       <div className="mini-week">
@@ -1509,31 +1817,93 @@ function GrowthCards({
     </div>
   );
 }
-function Trend({data,child,today,days}:{data:Dashboard;child:Child;today:string;days:number}) {return <><SavingsVaultCard data={data} child={child} today={today} compact/><EarnedStarsTrend data={data} child={child} today={today} days={days}/><BalanceStarsTrend data={data} child={child} today={today} days={days}/></>;}
+function Trend({data,child,today,days}:{data:Dashboard;child:Child;today:string;days:number}) {return <><SavingsVaultCard data={data} child={child} today={today} compact/><EarnedStarsTrend data={data} child={child} today={today} days={days}/><BalanceStarsTrend data={data} child={child} today={today} days={days}/><BadgeWall data={data} child={child} today={today} allowCelebration={false}/></>;}
+function PlayActivityIcon({ type }: { type: PlayActivityType }) {
+  if (type === "tablet") return <Tablet size={18} />;
+  if (type === "tv") return <Tv size={18} />;
+  return <Gamepad2 size={18} />;
+}
+
 function TimerView({
   error,
   child,
+  syncBoth = false,
+  onSwitchSync,
+  parentUnlocked = false,
   data,
   busy,
   mutate,
 }: {
   error: string;
   child: Child;
+  syncBoth?: boolean;
+  onSwitchSync?: (nextBoth: boolean, targetChildId?: string) => void;
+  parentUnlocked?: boolean;
   data: Dashboard;
   busy: boolean;
   mutate: (a: string, p: Record<string, unknown>) => Promise<any>;
 }) {
-  const [kind, setKind] = useState<"focus" | "game">("focus"),
-    [minutes, setMinutes] = useState("5"),
-    [minuteError, setMinuteError] = useState(""),
-    [now, setNow] = useState<number | null>(() => serverClock.now()),
-    [finish, setFinish] = useState(false);
-  const live = data.timers.find(
-    (t) =>
-      t.child_id === child.id &&
-      (t.status === "running" || t.status === "paused"),
-  );
+  const rates = resolvedPlayRates(data);
+  const [kind, setKind] = useState<"focus" | "game">("focus");
+  const [activityType, setActivityType] = useState<PlayActivityType>("tablet");
+  const [focusMinutes, setFocusMinutes] = useState("5");
+  const [gameMinutes, setGameMinutes] = useState(() => {
+    const initial = rates.find((r) => r.activity_type === "tablet") || rates[0];
+    return String(initial?.default_minutes || 45);
+  });
+  const [minuteError, setMinuteError] = useState("");
+  const [selectedSwitchBindingId, setSelectedSwitchBindingId] = useState("");
+  const [now, setNow] = useState<number | null>(() => serverClock.now());
+  const [finishTargets, setFinishTargets] = useState<Timer[] | null>(null);
+  const [openBackfill, setOpenBackfill] = useState(false);
+
+  const selectedRate = rates.find((r) => r.activity_type === activityType) || rates[0];
+  const enabledSwitchConsoles = (data.switch_consoles || []).filter((c) => c.enabled);
+  const selectedSwitchConsole =
+    enabledSwitchConsoles.find((c) => c.binding_id === selectedSwitchBindingId) ||
+    enabledSwitchConsoles.find((c) => c.online) ||
+    enabledSwitchConsoles[0] ||
+    null;
+  const targetChildren = syncBoth && data.children.length > 1 ? data.children : [child];
+  const liveFor = (cid: string) =>
+    data.timers.find(
+      (t) => t.child_id === cid && (t.status === "running" || t.status === "paused"),
+    ) || null;
+  const activeTimers = targetChildren.map((c) => liveFor(c.id)).filter((t): t is Timer => Boolean(t));
+  const live = activeTimers[0] || null;
+  const anyLive = activeTimers.length > 0;
+  const otherChild = !syncBoth ? data.children.find((c) => c.id !== child.id) || null : null;
+  const otherLive = otherChild ? liveFor(otherChild.id) : null;
   const currentKind = live?.kind || kind;
+  const switchModeActive = currentKind === "game" && activityType === "switch" && Boolean(selectedSwitchConsole);
+  const switchDeviceId = selectedSwitchConsole?.device_id || data.switch_settings?.device_id || "";
+  const activeSwitchSession =
+    switchModeActive && selectedSwitchConsole && switchDeviceId
+      ? switchActiveSessionForBinding(data.switch_sessions || [], switchDeviceId, selectedSwitchConsole.binding_id)
+      : null;
+  const switchSessionMine = Boolean(activeSwitchSession && !activeSwitchSession.parent_free && activeSwitchSession.child_id === child.id);
+  const switchView =
+    switchModeActive && selectedSwitchConsole
+      ? switchSessionView(activeSwitchSession, selectedSwitchConsole.status || null, now, typeof navigator === "undefined" ? true : navigator.onLine)
+      : null;
+  const switchChildHint =
+    switchModeActive && selectedSwitchConsole
+      ? switchChildStatusHint({
+          online: selectedSwitchConsole.online,
+          reason: selectedSwitchConsole.status?.snapshot?.reason,
+          nativeVerified: selectedSwitchConsole.status?.snapshot?.native_verified,
+          nativeError: selectedSwitchConsole.status?.snapshot?.native_read_result,
+          temporaryOverride: selectedSwitchConsole.status?.snapshot?.native_temporary_override,
+          lastResult: activeSwitchSession?.last_result,
+        })
+      : "";
+  const minutes = currentKind === "focus" ? focusMinutes : gameMinutes;
+  const setMinutes = (next: string) => {
+    setMinuteError("");
+    if (currentKind === "focus") setFocusMinutes(next);
+    else setGameMinutes(next);
+  };
+
   useEffect(() => {
     let active = true;
     const tick = () => { if (active) setNow(serverClock.now()); };
@@ -1550,303 +1920,862 @@ function TimerView({
     window.addEventListener("focus", resume);
     return () => { active = false; clearInterval(id); clearInterval(calibration); document.removeEventListener("visibilitychange", resume); window.removeEventListener("pageshow", resume); window.removeEventListener("focus", resume); };
   }, []);
-  // RPC samples are observed before the new dashboard reaches this component.
+
   const clockNow = serverClock.now();
-  const calibrated = clockNow !== null || live?.status === "paused";
-  const seconds = live ? elapsed(live, clockNow ?? now ?? Date.parse(live.started_at)) : 0;
-  const target =
-    live?.target_seconds ||
-    (currentKind === "focus"
-      ? focusDurationSeconds(minutes) ?? 0
-      : gameSecondsRemaining(data, child, localDay(data.family.timezone, new Date(clockNow ?? Date.now()))));
-  const remaining = Math.max(0, target - seconds);
-  const complete = Boolean(live && calibrated && remaining === 0);
-  const autoFinish = useRef("");
-  const nextAutoAttempt = useRef(0);
+  const calibrated = clockNow !== null || activeTimers.every((t) => t.status === "paused");
+  const singleSeconds = live ? elapsed(live, clockNow ?? now ?? Date.parse(live.started_at)) : 0;
+  const parsedRequestedSeconds =
+    currentKind === "focus"
+      ? focusDurationSeconds(focusMinutes) ?? 0
+      : playDurationSeconds(gameMinutes) ?? 0;
+  const target = live?.target_seconds || parsedRequestedSeconds;
+  const remaining = Math.max(0, target - singleSeconds);
+  const complete = Boolean(live && (clockNow !== null || live.status === "paused") && remaining === 0);
+
+  const canExtendChildSwitch = Boolean(
+    !syncBoth &&
+      switchModeActive &&
+      switchSessionMine &&
+      activeSwitchSession?.state === "active" &&
+      !switchView?.pending,
+  );
+  const switchSessionOccupied = Boolean(
+    !syncBoth &&
+      switchModeActive &&
+      activeSwitchSession &&
+      !canExtendChildSwitch,
+  );
+  const switchMaxAddSeconds = canExtendChildSwitch && activeSwitchSession
+    ? Math.max(0, 10800 - Number(activeSwitchSession.granted_seconds || 0))
+    : 10800;
+  const switchExtendExceedsCap = Boolean(canExtendChildSwitch && parsedRequestedSeconds > switchMaxAddSeconds);
+  const timerScheduleDeviceId =
+    currentKind === "game" && activityType !== "tv"
+      ? selectedRate.device_id || (activityType === "switch" ? switchDeviceId : "")
+      : "";
+  const timerScheduleDevice = timerScheduleDeviceId
+    ? (data.devices || []).find((d) => d.id === timerScheduleDeviceId) || null
+    : null;
+  const timerScheduleReason = timerScheduleDevice
+    ? deviceScheduleReason(timerScheduleDevice, data.family.timezone, now)
+    : "";
+  const timerWindowRemaining = timerScheduleDevice
+    ? deviceScheduleWindowRemainingSeconds(timerScheduleDevice, data.family.timezone, now)
+    : null;
+  const currentHostRemaining = canExtendChildSwitch && activeSwitchSession
+    ? switchView?.remaining_seconds ??
+      Math.max(0, Number(activeSwitchSession.granted_seconds || 0) - Number(activeSwitchSession.consumed_seconds || 0))
+    : 0;
+  const timerExceedsScheduleWindow = Boolean(
+    timerScheduleDevice?.schedule_enabled &&
+      !timerScheduleReason &&
+      timerWindowRemaining !== null &&
+      parsedRequestedSeconds > 0 &&
+      (canExtendChildSwitch
+        ? currentHostRemaining + parsedRequestedSeconds > timerWindowRemaining
+        : parsedRequestedSeconds > timerWindowRemaining),
+  );
+  const timerScheduleBlockMessage =
+    timerScheduleReason ||
+    (timerExceedsScheduleWindow
+      ? `当前允许时段还剩约 ${Math.max(1, Math.floor((timerWindowRemaining || 0) / 60))} 分钟，本次时长超过允许时段，请缩短后再开始。`
+      : switchExtendExceedsCap
+        ? `本次会话最多还可追加 ${Math.floor(switchMaxAddSeconds / 60)} 分钟（单次累计上限 3 小时）。`
+        : "");
+
+  const autoFinishRef = useRef(new Set<string>());
+  const nextAutoAttemptRef = useRef<Record<string, number>>({});
   useEffect(() => {
-    if (
-      live &&
-      live.kind === "focus" &&
-      live.status === "running" &&
-      remaining === 0 &&
-      calibrated &&
-      !busy &&
-      autoFinish.current !== live.id && performance.now() >= nextAutoAttempt.current
-    ) {
-      autoFinish.current = live.id;
-      nextAutoAttempt.current = performance.now() + 2000;
-      // A network midpoint estimate can be slightly ahead. Confirm with database
-      // time before auto-finishing so a valid focus is never marked stopped early.
+    if (busy) return;
+    for (const tm of activeTimers) {
+      if (tm.kind !== "focus" || tm.status !== "running") continue;
+      const secs = elapsed(tm, clockNow ?? now ?? Date.parse(tm.started_at));
+      if (clockNow === null || secs < tm.target_seconds) continue;
+      if (autoFinishRef.current.has(tm.id)) continue;
+      if (performance.now() < (nextAutoAttemptRef.current[tm.id] || 0)) continue;
+      autoFinishRef.current.add(tm.id);
+      nextAutoAttemptRef.current[tm.id] = performance.now() + 2000;
       void synchronizeServerClock().then(async (confirmed) => {
-        if (confirmed === null || elapsed(live, confirmed) < live.target_seconds) {
-          autoFinish.current = ""; return;
+        if (confirmed === null || elapsed(tm, confirmed) < tm.target_seconds) {
+          autoFinishRef.current.delete(tm.id);
+          return;
         }
-        const result = await mutate("timer_finish", { id: live.id });
-        if (!result) autoFinish.current = "";
-      }).catch(() => { autoFinish.current = ""; });
+        const result = await mutate("timer_finish", { id: tm.id });
+        if (!result) autoFinishRef.current.delete(tm.id);
+      }).catch(() => { autoFinishRef.current.delete(tm.id); });
     }
-  }, [live, remaining, calibrated, now, busy, mutate]);
-  const history = newestFirst(data.timers.filter((t) => t.child_id === child.id && t.ended_at), t => t.started_at)
-    .slice(0, 8);
+  }, [activeTimers, clockNow, now, busy, mutate]);
+
+  const maxMins = currentKind === "focus" ? 120 : 180;
+  const stepDuration = (delta: number) => {
+    const cur = Math.max(1, Math.min(maxMins, Number(minutes) || 0));
+    const next = cur <= 1 && delta > 0 && delta === 5 ? 5 : Math.max(1, Math.min(maxMins, cur + delta));
+    setMinutes(String(next));
+  };
+
+  const previews =
+    currentKind === "game" && parsedRequestedSeconds > 0
+      ? targetChildren.map((c) => ({
+          child: c,
+          preview: previewChildPlayCharge(data, c.id, parsedRequestedSeconds, selectedRate),
+        }))
+      : [];
+  const allAffordable = previews.length > 0 && previews.every((p) => p.preview.affordable);
+  const blockedOtherRunning = targetChildren.some((c) => liveFor(c.id));
+  const selectionSpeech = describePlaySelectionSpeech({
+    kind: currentKind,
+    minutes: Math.round(parsedRequestedSeconds / 60) || Number(minutes) || 5,
+    activityLabel: selectedRate.label,
+    previews: previews.map((p) => ({ nickname: p.child.nickname, preview: p.preview })),
+  });
+
+  const targetIds = new Set(targetChildren.map((c) => c.id));
+  const recentItems = newestFirst(
+    [
+      ...data.timers
+        .filter((t) => targetIds.has(t.child_id) && t.ended_at)
+        .map((t) => ({ kind: "timer" as const, id: t.id, at: t.started_at, timer: t })),
+      ...(data.time_backfill_requests || [])
+        .filter((b) => targetIds.has(b.child_id) && b.status === "approved")
+        .map((b) => ({ kind: "backfill" as const, id: b.id, at: b.created_at, backfill: b })),
+    ],
+    (x) => x.at,
+  ).slice(0, 10);
+
+  const renderLiveCard = (c: Child, tm: Timer | null) => {
+    const cCalibrated = clockNow !== null || tm?.status === "paused";
+    const cElapsed = tm ? elapsed(tm, clockNow ?? now ?? Date.parse(tm.started_at)) : 0;
+    const cTarget = tm?.target_seconds || 0;
+    const cRem = Math.max(0, cTarget - cElapsed);
+    const cDone = Boolean(tm && cCalibrated && cRem === 0);
+    const invUsedMin = tm ? Math.floor(Number(tm.inventory_seconds_used || 0) / 60) : 0;
+    const starsCharged = tm ? Number(tm.stars_charged || 0) : 0;
+    return (
+      <article className="dual-timer-card" key={c.id}>
+        <div className="dual-timer-card-head">
+          <ChildAvatar child={c} size={30} />
+          <span>{c.nickname}</span>
+          <span className="pill">{tm ? timerActivityTitle(tm) : "未在计时"}</span>
+        </div>
+        {tm ? (
+          <>
+            <div
+              className="timer-ring"
+              style={
+                {
+                  "--progress": `${cTarget > 0 ? Math.min(100, (cElapsed / cTarget) * 100) : 0}%`,
+                } as React.CSSProperties
+              }
+            >
+              <div>
+                <span className="timer-number" role="timer" aria-label={`${c.nickname}剩余时间`}>
+                  {!cCalibrated ? "校准中" : formatDuration(cRem)}
+                </span>
+                <span>
+                  {!cCalibrated
+                    ? "正在同步服务器时间"
+                    : tm.status === "paused"
+                      ? "暂停一下，也没关系"
+                      : cDone
+                        ? tm.kind === "game"
+                          ? "时间到啦，记得主动结束"
+                          : "这一小段完成啦！"
+                        : tm.kind === "game"
+                          ? "自己定好的时间，开心也要守约"
+                          : "只做眼前这一件小事"}
+                </span>
+              </div>
+            </div>
+            {tm.kind === "game" && (
+              <p className="small">
+                {invUsedMin > 0 ? `已扣库存 ${invUsedMin} 分钟` : ""}
+                {invUsedMin > 0 && starsCharged > 0 ? " + " : ""}
+                {starsCharged > 0 ? `已扣 ${starsCharged} 颗星` : invUsedMin === 0 ? "按约定计时中" : ""}
+              </p>
+            )}
+            <div className="button-row">
+              {tm.kind === "focus" && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    mutate(tm.status === "paused" ? "timer_resume" : "timer_pause", { id: tm.id })
+                  }
+                >
+                  {tm.status === "paused" ? <Play size={16} /> : <Pause size={16} />}{" "}
+                  {tm.status === "paused" ? "继续" : "暂停"}
+                </button>
+              )}
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  tm.kind === "game"
+                    ? setFinishTargets([tm])
+                    : mutate("timer_finish", { id: tm.id })
+                }
+              >
+                <Square size={16} />
+                {cDone ? "完成记录" : "结束并记录"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="muted">这位孩子当前没有运行中的计时；可以在其他孩子完成后再统一开始。</p>
+        )}
+      </article>
+    );
+  };
+
   return (
     <>
       <div className="timer-layout">
         <section className={`timer-card ${currentKind}`}>
-          <div className="segmented timer-tabs">
-            <button
-              className={currentKind === "focus" ? "active" : ""}
-              aria-disabled={!!live} data-explainable={!!live}
-              onClick={() => { if (live) { speakChildFeedback("还有一段计时在进行，结束后再切换吧。"); return; } setKind("focus"); }}
-            >
-              <BookOpen size={18} />
-              专注一会儿
-            </button>
-            <button
-              className={currentKind === "game" ? "active" : ""}
-              aria-disabled={!!live} data-explainable={!!live}
-              onClick={() => { if (live) { speakChildFeedback("还有一段计时在进行，结束后再切换吧。"); return; } setKind("game"); }}
-            >
-              <Gamepad2 size={18} />
-              游戏约定
-            </button>
-          </div>
-          <p className="eyebrow">
-            {child.nickname}的
-            {currentKind === "focus" ? "小小专注时光" : "游戏时间"}
-          </p>
-          <div
-            className="timer-ring"
-            style={
-              {
-                "--progress": `${target > 0 ? Math.min(100, (seconds / target) * 100) : 0}%`,
-              } as React.CSSProperties
-            }
-          >
-            <div>
-              <span className="timer-number" role="timer" aria-label="剩余时间">
-                {live && !calibrated ? "校准中" : formatDuration(remaining)}
-              </span>
-              <span>
-                {live && !calibrated ? "计时记录已保存，正在同步服务器时间" : live?.status === "paused"
-                  ? "暂停一下，也没关系"
-                  : !live && currentKind === "game" && target === 0
-                    ? "今天的游戏时间已用完，明天再继续吧"
-                  : complete
-                    ? currentKind === "game"
-                      ? "请保存游戏，主动结束"
-                      : "这一小段，你做到了！"
-                    : currentKind === "game"
-                      ? "玩得开心，也记得约定"
-                      : "只做眼前这一件小事"}
-              </span>
-            </div>
-          </div>
-          {!live && currentKind === "focus" && (
-            <div className="duration-options">
-              {[5, 8, 10, 12, 15].map((n) => (
-                <button
-                  className={minutes === String(n) ? "selected" : ""}
-                  onClick={() => { setMinutes(String(n)); setMinuteError(""); }}
-                  key={n}
-                >
-                  {n} 分钟
-                </button>
-              ))}
-              <label>
-                自定{" "}
-                <input
-                  aria-label="自定义专注分钟"
-                  type="number"
-                  min="1"
-                  max="120"
-                  step="1"
-                  value={minutes}
-                  aria-invalid={!!minuteError}
-                  aria-describedby={minuteError ? "focus-minute-error" : undefined}
-                  onChange={(e) => { setMinutes(e.target.value); setMinuteError(""); }}
-                />{" "}
-                分钟
-              </label>
-            </div>
-          )}
-          {!live && currentKind === "focus" && minuteError && <p id="focus-minute-error" className="error" role="alert">{minuteError}</p>}
-          {live && currentKind === "game" && remaining <= 300 && !complete && (
-            <div className="timer-reminder" role="status">
-              还有不到 5 分钟，准备找一个合适的保存点吧。
-            </div>
-          )}
-          {complete && (
-            <div className="timer-reminder" role="alert">
-              {currentKind === "game"
-                ? "时间到了，保存进度，然后和游戏说再见吧。"
-                : "专注时间到了！正在保存这次努力。"}
-            </div>
-          )}
-          <div className="timer-controls">
-            {!live ? (
+          <div className="timer-tab-bar">
+            <div className="segmented timer-tabs">
               <button
-                className="primary"
-                disabled={busy}
-                aria-disabled={currentKind === "game" && target === 0}
+                className={currentKind === "focus" ? "active" : ""}
+                aria-disabled={anyLive}
+                data-explainable={anyLive}
                 onClick={() => {
-                  if (currentKind === "game" && target === 0) { speakChildFeedback("今天约定的游戏时间用完啦，换一件喜欢的事情吧。"); return; }
-                  const requested = currentKind === "focus" ? focusDurationSeconds(minutes) : target;
-                  if (requested === null) { setMinuteError("请输入 1 到 120 之间的整数分钟。"); speakChildFeedback("选一个一到一百二十之间的整数分钟，我们从一小段开始吧。"); return; }
+                  if (anyLive) {
+                    speakChildFeedback("还有一段计时在进行，结束后再切换吧。");
+                    return;
+                  }
+                  setKind("focus");
                   setMinuteError("");
-                  void enableCountdownSound(false);
-                  void mutate("timer_start", {
-                    child_id: child.id,
-                    kind: currentKind,
-                    target_seconds: requested,
-                  });
                 }}
               >
-                <Play size={19} />
-                开始{currentKind === "focus" ? "专注" : "游戏时间"}
+                <BookOpen size={18} />
+                专注一会儿
               </button>
-            ) : (
-              <>
-                {currentKind === "focus" && (
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      mutate(
-                        live.status === "paused"
-                          ? "timer_resume"
-                          : "timer_pause",
-                        { id: live.id },
-                      )
-                    }
-                  >
-                    {live.status === "paused" ? (
-                      <Play size={18} />
-                    ) : (
-                      <Pause size={18} />
-                    )}{" "}
-                    {live.status === "paused" ? "继续" : "暂停"}
-                  </button>
-                )}
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    currentKind === "game"
-                      ? setFinish(true)
-                      : mutate("timer_finish", { id: live.id })
+              <button
+                className={currentKind === "game" ? "active" : ""}
+                aria-disabled={anyLive}
+                data-explainable={anyLive}
+                onClick={() => {
+                  if (anyLive) {
+                    speakChildFeedback("还有一段计时在进行，结束后再切换吧。");
+                    return;
                   }
-                >
-                  <Square size={17} />
-                  {complete ? "完成记录" : "结束并记录"}
-                </button>
-              </>
-            )}
+                  setKind("game");
+                  setMinuteError("");
+                }}
+              >
+                <Gamepad2 size={18} />
+                游戏约定
+              </button>
+            </div>
+            <RuleSpeaker
+              label={currentKind === "focus" ? "专注约定" : "娱乐约定"}
+              text={currentKind === "focus" ? FOCUS_MODE_HELP_VOICE : PLAY_MODE_HELP_VOICE}
+            />
           </div>
+
+          {!syncBoth && otherLive && (
+            <div className="dual-live-banner" role="status">
+              <span>
+                {otherChild?.nickname} 也在{timerActivityTitle(otherLive)}中（已设{" "}
+                {Math.round(otherLive.target_seconds / 60)} 分钟）
+              </span>
+              {onSwitchSync && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => onSwitchSync(true)}
+                >
+                  切换到两个孩子同屏
+                </button>
+              )}
+            </div>
+          )}
+
+          <p className="eyebrow">
+            {syncBoth
+              ? "两位孩子一起 · "
+              : `${child.nickname}的`}
+            {currentKind === "focus" ? "小小专注时光" : `${selectedRate.label}自主约定`}
+          </p>
+
+          {anyLive && syncBoth ? (
+            <>
+              <div className="dual-timer-grid">
+                {targetChildren.map((c) => renderLiveCard(c, liveFor(c.id)))}
+              </div>
+              {activeTimers.length > 1 && (
+                <div className="dual-batch-bar">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      if (activeTimers.some((t) => t.kind === "game")) {
+                        setFinishTargets(activeTimers);
+                      } else {
+                        void mutate("play_timer_finish_batch", {
+                          ids: activeTimers.map((t) => t.id),
+                          kept_agreement: true,
+                        });
+                      }
+                    }}
+                  >
+                    <Square size={17} /> 同时结束两位孩子
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div
+                className="timer-ring"
+                style={
+                  {
+                    "--progress": `${target > 0 ? Math.min(100, (singleSeconds / target) * 100) : 0}%`,
+                  } as React.CSSProperties
+                }
+              >
+                <div>
+                  <span className="timer-number" role="timer" aria-label="剩余时间">
+                    {live && !calibrated ? "校准中" : formatDuration(remaining)}
+                  </span>
+                  <span>
+                    {live && !calibrated
+                      ? "计时记录已保存，正在同步服务器时间"
+                      : live?.status === "paused"
+                        ? "暂停一下，也没关系"
+                        : complete
+                          ? currentKind === "game"
+                            ? "请保存进度，主动结束"
+                            : "这一小段，你做到了！"
+                          : currentKind === "game"
+                            ? live
+                              ? `${timerActivityTitle(live)}进行中 · 自己守约`
+                              : "自己定好几分钟，玩得开心也守约"
+                            : "只做眼前这一件小事"}
+                  </span>
+                </div>
+              </div>
+
+              {!anyLive && currentKind === "game" && (
+                <div className="play-activity-grid" role="group" aria-label="选择娱乐项目">
+                  {rates.map((rate) => (
+                    <button
+                      type="button"
+                      key={rate.activity_type}
+                      className={activityType === rate.activity_type ? "selected" : ""}
+                      aria-pressed={activityType === rate.activity_type}
+                      disabled={busy}
+                      onClick={() => {
+                        setActivityType(rate.activity_type);
+                        setGameMinutes(String(rate.default_minutes));
+                        setMinuteError("");
+                      }}
+                    >
+                      <PlayActivityIcon type={rate.activity_type} />
+                      <span>{rate.label}</span>
+                      <small>{formatPlayRate(rate)}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!anyLive && switchModeActive && selectedSwitchConsole && (
+                <div className="play-switch-console-box">
+                  <span className="play-switch-console-label">选择Switch主机（可同时分别解锁）</span>
+                  <div className="play-switch-console-bar" role="group" aria-label="选择Switch主机">
+                    {enabledSwitchConsoles.map((sc) => {
+                      const isSelected = sc.binding_id === selectedSwitchConsole.binding_id;
+                      const scSession = switchActiveSessionForBinding(data.switch_sessions || [], sc.device_id || switchDeviceId, sc.binding_id);
+                      const scBadge = scSession
+                        ? scSession.parent_free
+                          ? "家长放行"
+                          : scSession.pending || scSession.state === "pending"
+                            ? "发送中"
+                            : scSession.child_id === child.id
+                              ? "使用中"
+                              : `${data.children.find((c) => c.id === scSession.child_id)?.nickname || "占用"}中`
+                        : sc.online
+                          ? "在线"
+                          : "离线 · 可排队";
+                      return (
+                        <button
+                          type="button"
+                          key={sc.binding_id}
+                          className={`play-switch-console-btn${isSelected ? " selected" : ""}`}
+                          aria-pressed={isSelected}
+                          disabled={busy}
+                          onClick={() => {
+                            setSelectedSwitchBindingId(sc.binding_id);
+                            setMinuteError("");
+                          }}
+                        >
+                          <span>{sc.label}</span>
+                          <small className={sc.online ? "is-online" : "is-offline"}>{scBadge}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {syncBoth ? (
+                    <p className="small play-switch-hint">
+                      双人同屏仅开网页计时；解锁主机请切回单个孩子。
+                    </p>
+                  ) : activeSwitchSession ? (
+                    <div className="play-switch-live-card" role="status">
+                      <strong>
+                        {selectedSwitchConsole.label} ·{" "}
+                        {activeSwitchSession.parent_free
+                          ? "家长放行中"
+                          : switchSessionMine
+                            ? switchView?.pending
+                              ? "正在连接主机…（2 分钟没连上自动退回）"
+                              : "解锁使用中"
+                            : `${data.children.find((c) => c.id === activeSwitchSession.child_id)?.nickname || "另一位孩子"}正在玩`}
+                      </strong>
+                      {!switchView?.pending && switchView?.remaining_seconds !== null && switchView?.remaining_seconds !== undefined && (
+                        <span className="small">主机剩余：{formatDuration(switchView.remaining_seconds)}</span>
+                      )}
+                      {switchChildHint && (
+                        <span className="small">{switchChildHint}</span>
+                      )}
+                      {switchSessionMine && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void mutate("device_time_stop", { id: activeSwitchSession.id })}
+                        >
+                          <Square size={15} /> {switchView?.pending ? "取消等待并退回" : "结束并退回"}
+                        </button>
+                      )}
+                    </div>
+                  ) : switchChildHint ? (
+                    <p className="small play-switch-hint">{switchChildHint}</p>
+                  ) : null}
+                </div>
+              )}
+
+              {!anyLive && (
+                <div className="duration-options">
+                  {(currentKind === "focus" ? [5, 8, 10, 12, 15] : PLAY_DURATION_PRESETS).map((n) => (
+                    <button
+                      type="button"
+                      className={minutes === String(n) ? "selected" : ""}
+                      onClick={() => setMinutes(String(n))}
+                      key={n}
+                    >
+                      {n} 分钟
+                    </button>
+                  ))}
+                  <div className="duration-stepper">
+                    <button
+                      type="button"
+                      className="duration-step-btn"
+                      aria-label="减少5分钟"
+                      onClick={() => stepDuration(-5)}
+                    >
+                      <Minus size={14} />5分
+                    </button>
+                    <label>
+                      自定{" "}
+                      <input
+                        aria-label={currentKind === "focus" ? "自定义专注分钟" : "自定义约定分钟"}
+                        type="number"
+                        min="1"
+                        max={maxMins}
+                        step="1"
+                        value={minutes}
+                        aria-invalid={!!minuteError}
+                        aria-describedby={minuteError ? "focus-minute-error" : undefined}
+                        onChange={(e) => setMinutes(e.target.value)}
+                      />{" "}
+                      分钟
+                    </label>
+                    <button
+                      type="button"
+                      className="duration-step-btn"
+                      aria-label="增加5分钟"
+                      onClick={() => stepDuration(5)}
+                    >
+                      <Plus size={14} />5分
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!anyLive && minuteError && (
+                <p id="focus-minute-error" className="error" role="alert">
+                  {minuteError}
+                </p>
+              )}
+
+              {!anyLive && currentKind === "game" && previews.length > 0 && (
+                <div className="play-charge-section">
+                  <div className="play-charge-section-head">
+                    <span>开始后将按以下方式扣减：</span>
+                    <RuleSpeaker label="当前方案" text={selectionSpeech} />
+                  </div>
+                  <div className={`play-charge-grid${previews.length > 1 ? " is-dual" : ""}`}>
+                    {previews.map(({ child: itemChild, preview }) => (
+                      <PlayChargeSummaryCard
+                        key={itemChild.id}
+                        child={itemChild}
+                        deviceLabel={selectedRate.label}
+                        preview={preview}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!anyLive && currentKind === "focus" && (
+                <div className="timer-inline-voice">
+                  <span>听一听当前专注计划</span>
+                  <RuleSpeaker label="当前方案" text={selectionSpeech} />
+                </div>
+              )}
+
+              {live && live.kind === "game" && remaining <= 300 && !complete && (
+                <div className="timer-reminder" role="status">
+                  还有不到 5 分钟，准备找一个合适的保存点吧。
+                </div>
+              )}
+              {complete && (
+                <div className="timer-reminder" role="alert">
+                  {currentKind === "game"
+                    ? "时间到了，保存进度，然后和屏幕说再见吧。"
+                    : "专注时间到了！正在保存这次努力。"}
+                </div>
+              )}
+
+              {!anyLive && currentKind === "game" && timerScheduleBlockMessage && (
+                <p className="error" role="status">
+                  {timerScheduleBlockMessage}
+                </p>
+              )}
+
+              <div className="timer-controls">
+                {!live ? (
+                  <>
+                    <button
+                      className="primary"
+                      disabled={
+                        busy ||
+                        blockedOtherRunning ||
+                        (currentKind === "game" && !allAffordable) ||
+                        (currentKind === "game" && Boolean(timerScheduleBlockMessage)) ||
+                        switchSessionOccupied
+                      }
+                      onClick={() => {
+                        const requested =
+                          currentKind === "focus"
+                            ? focusDurationSeconds(focusMinutes)
+                            : playDurationSeconds(gameMinutes);
+                        if (requested === null) {
+                          const limitMsg =
+                            currentKind === "focus"
+                              ? "请输入 1 到 120 之间的整数分钟。"
+                              : "请输入 1 到 180 之间的整数分钟。";
+                          setMinuteError(limitMsg);
+                          speakChildFeedback("选一个一到一百二十之间的整数分钟，我们从一小段开始吧。");
+                          return;
+                        }
+                        if (currentKind === "game" && !allAffordable) {
+                          speakChildFeedback("星星还不够，慢慢积累就好。");
+                          return;
+                        }
+                        if (currentKind === "game" && timerScheduleBlockMessage) {
+                          speakChildFeedback(timerScheduleBlockMessage);
+                          return;
+                        }
+                        setMinuteError("");
+                        void enableCountdownSound(false);
+                        if (canExtendChildSwitch && activeSwitchSession) {
+                          void mutate("play_switch_extend", {
+                            id: activeSwitchSession.id,
+                            child_id: child.id,
+                            target_seconds: requested,
+                          });
+                          return;
+                        }
+                        const payload: Record<string, unknown> = {
+                          child_ids: targetChildren.map((c) => c.id),
+                          kind: currentKind,
+                          activity_type: currentKind === "game" ? activityType : null,
+                          target_seconds: requested,
+                        };
+                        if (!syncBoth && switchModeActive && selectedSwitchConsole) {
+                          payload.switch_binding_id = selectedSwitchConsole.binding_id;
+                        }
+                        void mutate("play_timer_start", payload);
+                      }}
+                    >
+                      <Play size={19} />
+                      {syncBoth
+                        ? `两位孩子同步开始${currentKind === "focus" ? "专注" : selectedRate.label}`
+                        : currentKind === "focus"
+                          ? "开始专注"
+                          : canExtendChildSwitch && selectedSwitchConsole
+                            ? `追加 Switch（+${Math.round(parsedRequestedSeconds / 60)} 分钟 · ${selectedSwitchConsole.label}）· ${
+                                previews[0]?.preview.starsCost
+                                  ? `扣 ${previews[0].preview.starsCost} ★`
+                                  : "用库存"
+                              }`
+                            : switchModeActive && selectedSwitchConsole && switchSessionOccupied
+                              ? activeSwitchSession?.parent_free
+                                ? `${selectedSwitchConsole.label} 家长放行中`
+                                : switchSessionMine && switchView?.pending
+                                  ? `正在连接 ${selectedSwitchConsole.label}…`
+                                  : `${selectedSwitchConsole.label} 正在玩`
+                              : switchModeActive && selectedSwitchConsole
+                                ? `开始玩 ${selectedSwitchConsole.label} · ${
+                                    previews[0]?.preview.starsCost
+                                      ? `扣 ${previews[0].preview.starsCost} ★`
+                                      : "用库存"
+                                  }`
+                              : `开始${selectedRate.label}${
+                                  previews[0]?.preview.starsCost
+                                    ? ` · 扣 ${previews[0].preview.starsCost} ★`
+                                    : " · 用库存"
+                                }`}
+                    </button>
+                    {currentKind === "game" && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => setOpenBackfill(true)}
+                      >
+                        <History size={17} /> 刚才玩过了？补记已玩时间
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {live.kind === "focus" && (
+                      <button
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          mutate(live.status === "paused" ? "timer_resume" : "timer_pause", {
+                            id: live.id,
+                          })
+                        }
+                      >
+                        {live.status === "paused" ? <Play size={18} /> : <Pause size={18} />}{" "}
+                        {live.status === "paused" ? "继续" : "暂停"}
+                      </button>
+                    )}
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        live.kind === "game"
+                          ? setFinishTargets([live])
+                          : mutate("timer_finish", { id: live.id })
+                      }
+                    >
+                      <Square size={17} />
+                      {complete ? "完成记录" : "结束并记录"}
+                    </button>
+                  </>
+                )}
+              </div>
+              <NativeTimerSync
+                remainingSeconds={live ? Math.max(1, remaining) : parsedRequestedSeconds || 600}
+                label={`${child.nickname}${
+                  live
+                    ? live.kind === "focus"
+                      ? "专注"
+                      : timerActivityTitle(live)
+                    : currentKind === "focus"
+                      ? "专注"
+                      : selectedRate.label
+                }`}
+                running={Boolean(live && live.status === "running" && !complete)}
+              />
+            </>
+          )}
 
           <p className="small">
             {currentKind === "game"
-              ? "游戏计时不可暂停；再次开始只使用当天剩余额度。"
-              : "提前结束也会保存实际时长，不会假装已经完成。"}
+              ? "开始后会先从对应设备时间库存里扣，库存不够时按每项标准自动扣星星；全程保存在数据库里。"
+              : "专注训练不扣星星，提前结束也会保存实际时长。"}
           </p>
         </section>
+
         <div className="side-stack">
           <section className="panel buddy-panel">
             <ChildAvatar child={child} size={105} />
             <h3>
-              {currentKind === "focus"
-                ? "先试 5 分钟就好"
-                : "结束，也是很棒的能力"}
+              {currentKind === "focus" ? "先试 5 分钟就好" : "自己定时间，自己守约"}
             </h3>
             <p>
               {currentKind === "focus"
                 ? "清好桌面，只留一件要做的事。完成后站起来，喝口水，伸个懒腰。"
-                : "开始前说好时间。快结束时保存进度，下一次依然可以继续。"}
+                : "不认识字也能点旁边的小喇叭听说明。调好几分钟再点开始，两个孩子还能一起计时哦。"}
             </p>
+            <div className="timer-inline-voice">
+              <span>听玩法小提示</span>
+              <RuleSpeaker
+                label="玩法提示"
+                text={currentKind === "focus" ? FOCUS_MODE_HELP_VOICE : PLAY_MODE_HELP_VOICE}
+              />
+            </div>
           </section>
           <section className="panel">
             <h3>给家长的小提示</h3>
             <p className="muted">
-              计时可以帮助建立约定，但不会关闭任何游戏设备。
+              娱乐计时与补记扣减都会记入星星账本和设备时间账本；不会自动锁屏平板。扣星比例可在「家长空间 → 星星约定」里分别修改。
             </p>
             <div className="notice">
-              iPad 锁屏或切到其他 App
-              后，声音和弹窗提醒不保证出现。返回页面时会按真实时间恢复。
+              iPad 锁屏或切到其他 App 后，声音和弹窗提醒不保证出现。返回页面时会按数据库真实时间自动恢复。
             </div>
           </section>
         </div>
       </div>
+
       <section className="panel">
-        <h2>最近的练习</h2>
-        {!history.length ? (
-          <p className="muted">第一段练习，从今天开始。</p>
+        <h2>最近的练习与补记</h2>
+        {!recentItems.length ? (
+          <p className="muted">第一段练习或补记，从今天开始。</p>
         ) : (
-          history.map((t) => (
-            <div className="history-row" key={t.id}>
-              {t.kind === "focus" ? (
-                <TimerIcon size={19} />
-              ) : (
-                <Gamepad2 size={19} />
-              )}
-              <div>
-                <strong>{t.kind === "focus" ? "专注训练" : "游戏约定"}</strong>
-                <small>
-                  {new Intl.DateTimeFormat("zh-CN", {
-                    timeZone: data.family.timezone,
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }).format(new Date(t.started_at))}
-                </small>
+          recentItems.map((entry) => {
+            if (entry.kind === "backfill") {
+              const b = entry.backfill;
+              const owner = data.children.find((c) => c.id === b.child_id);
+              const invMins = Math.floor(Number(b.inventory_seconds_used || 0) / 60);
+              return (
+                <div className="history-row" key={`bf-${b.id}`}>
+                  <History size={19} />
+                  <div>
+                    <strong>
+                      {syncBoth && owner ? `${owner.nickname} · ` : ""}
+                      {b.activity_label} <span className="status-pill is-backfill">补记</span>
+                    </strong>
+                    <small>
+                      {new Intl.DateTimeFormat("zh-CN", {
+                        timeZone: data.family.timezone,
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      }).format(new Date(b.created_at))}
+                      {b.reason ? ` · ${b.reason}` : ""}
+                    </small>
+                  </div>
+                  <span>{Math.max(1, Math.round(b.duration_seconds / 60))} 分钟</span>
+                  <span className="status-pill">
+                    {invMins > 0 ? `库存${invMins}分` : ""}
+                    {invMins > 0 && b.stars_charged > 0 ? " + " : ""}
+                    {b.stars_charged > 0 ? `扣 ${b.stars_charged}★` : invMins === 0 ? "已确认" : ""}
+                  </span>
+                </div>
+              );
+            }
+            const t = entry.timer;
+            const owner = data.children.find((c) => c.id === t.child_id);
+            const invMins = Math.floor(Number(t.inventory_seconds_used || 0) / 60);
+            const stars = Number(t.stars_charged || 0);
+            return (
+              <div className="history-row" key={t.id}>
+                {t.kind === "focus" ? <TimerIcon size={19} /> : <Gamepad2 size={19} />}
+                <div>
+                  <strong>
+                    {syncBoth && owner ? `${owner.nickname} · ` : ""}
+                    {timerActivityTitle(t)}
+                  </strong>
+                  <small>
+                    {new Intl.DateTimeFormat("zh-CN", {
+                      timeZone: data.family.timezone,
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }).format(new Date(t.started_at))}
+                    {(invMins > 0 || stars > 0) &&
+                      ` · ${invMins > 0 ? `库存${invMins}分` : ""}${invMins > 0 && stars > 0 ? " + " : ""}${stars > 0 ? `扣${stars}★` : ""}`}
+                  </small>
+                </div>
+                <span>{formatDuration(t.actual_seconds || 0)}</span>
+                <span className="status-pill">
+                  {t.status === "completed"
+                    ? t.kind === "game"
+                      ? "按时结束"
+                      : "完成目标"
+                    : t.kind === "game"
+                      ? "这次没做到，下次再试"
+                      : "已记录努力"}
+                </span>
               </div>
-              <span>{formatDuration(t.actual_seconds || 0)}</span>
-              <span className="status-pill">
-                {t.status === "completed"
-                  ? t.kind === "game"
-                    ? "按时结束"
-                    : "完成目标"
-                  : t.kind === "game"
-                    ? "这次没做到，下次再试"
-                    : "已记录努力"}
-              </span>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
-      {finish && live && (
-        <Dialog title="这次游戏约定怎么样？" close={() => setFinish(false)}>
-          {error && <p role="alert" className="error">{error}</p>}
-          <p>如实记录就好，不会扣掉你之前获得的星星。</p>
+
+      {finishTargets && finishTargets.length > 0 && (
+        <Dialog
+          title={`这次${finishTargets.length > 1 ? "两位孩子的约定" : timerActivityTitle(finishTargets[0])}怎么样？`}
+          close={() => setFinishTargets(null)}
+        >
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <p>按约定主动结束会自动打卡「到时间主动结束游戏」；未按约定结束会自动扣 1 颗星星。</p>
           <button
             className="primary full"
             disabled={busy}
             onClick={async () => {
-              const result = await mutate("timer_finish", {
-                id: live.id,
-                kept_agreement: true,
-              });
-              if (result) setFinish(false);
+              const result =
+                finishTargets.length === 1
+                  ? await mutate("timer_finish", {
+                      id: finishTargets[0].id,
+                      kept_agreement: true,
+                    })
+                  : await mutate("play_timer_finish_batch", {
+                      ids: finishTargets.map((t) => t.id),
+                      kept_agreement: true,
+                    });
+              if (result) setFinishTargets(null);
             }}
           >
-            我主动结束了
+            按约定主动结束了（自动打卡）
           </button>
           <button
             className="secondary full"
             disabled={busy}
             onClick={async () => {
-              const result = await mutate("timer_finish", {
-                id: live.id,
-                kept_agreement: false,
-              });
-              if (result) setFinish(false);
+              const result =
+                finishTargets.length === 1
+                  ? await mutate("timer_finish", {
+                      id: finishTargets[0].id,
+                      kept_agreement: false,
+                    })
+                  : await mutate("play_timer_finish_batch", {
+                      ids: finishTargets.map((t) => t.id),
+                      kept_agreement: false,
+                    });
+              if (result) setFinishTargets(null);
             }}
           >
-            这次没做到，下次再试
+            这次没做到（自动扣 1 颗星）
           </button>
-          <p className="small">
-            超过约定时间 1 分钟后，即使选主动结束，也会如实记录为未按时。
-          </p>
+          <p className="small">超过约定时间 1 分钟按未按时处理并自动扣 1 颗星；误操作可在家长空间撤销。</p>
         </Dialog>
+      )}
+
+      {openBackfill && (
+        <PlayBackfillDialog
+          data={data}
+          initialChildId={syncBoth && data.children.length > 1 ? "__both__" : child.id}
+          initialActivityType={activityType}
+          initialDeviceId={selectedRate.device_id}
+          parentUnlocked={parentUnlocked}
+          busy={busy}
+          mutate={mutate}
+          close={() => setOpenBackfill(false)}
+        />
       )}
     </>
   );
@@ -1875,6 +2804,11 @@ function ParentPanel({
   onPhotoSaved: () => void;
 }) {
   const [rewardKind,setRewardKind]=useState<"rewards"|"penalties">("rewards");
+  useEffect(() => {
+    if (!data.family.hardware_owner && (tab === "tv" || tab === "switchStatus")) {
+      setTab("children");
+    }
+  }, [data.family.hardware_owner, tab, setTab]);
   const pending = data.checkins.filter((c) => c.status === "pending"),
     requests = data.redemptions.filter((r) => r.status === "pending");
   function download(format: "json" | "csv") {
@@ -1929,8 +2863,12 @@ function ParentPanel({
           ["accountBook", "星星与时间账本"],
           ["starRules", "星星约定"],
           ["settings", "家庭设置"],
-["tv", "电视时间"],
-["switchStatus", "Switch 状态与记录"],
+          ...(data.family.hardware_owner
+            ? [
+                ["tv", "电视时间"],
+                ["switchStatus", "Switch 状态与记录"],
+              ]
+            : []),
         ].map(([v, t]) => (
           <button
             key={v}
@@ -1946,10 +2884,10 @@ function ParentPanel({
       ) : (
         <>
           {(tab === "accountBook" || tab === "history") && <ParentAccountBook data={data} token={token} busy={busy} mutate={mutate}/> }
-          {tab === "switchStatus" && <ParentSwitchStatus token={token} timezone={data.family.timezone} dashboard={data}/> }
-          {tab === "tv" && <ParentTvSettings key={`${data.tv_settings?.device_id}:${data.tv_settings?.revision}:${!!data.tv_settings?.config}`} data={data} busy={busy} mutate={mutate} token={token}/> }
+          {data.family.hardware_owner && tab === "switchStatus" && <ParentSwitchStatus token={token} timezone={data.family.timezone} dashboard={data} busy={busy} mutate={mutate} refreshDashboard={onPhotoSaved}/> }
+          {data.family.hardware_owner && tab === "tv" && <ParentTvSettings key={`${data.tv_settings?.device_id}:${data.tv_settings?.revision}:${!!data.tv_settings?.config}`} data={data} busy={busy} mutate={mutate} token={token}/> }
 
-{tab === "starRules" && <ParentStarRules data={data} busy={busy} mutate={mutate}/>}
+{tab === "starRules" && <><ParentStarRules data={data} busy={busy} mutate={mutate}/><PlayAgreementRateSettings data={data} busy={busy} mutate={mutate}/></>}
           <div hidden={tab !== "children"}><ParentHabitRules data={data} busy={busy} mutate={mutate}/></div>
           {data.children.map((c) => (
               <section key={c.id} hidden={tab !== "children"} className="panel parent-child-panel">
@@ -1970,14 +2908,17 @@ function ParentPanel({
                   >
                     编辑资料
                   </button>
+                  <button className="secondary" onClick={()=>edit({kind:"customBadge",item:{child_id:c.id}})}><Award size={17}/>颁发成长徽章</button>
                   <button className="primary" onClick={()=>edit({kind:"manualStars",item:{child_id:c.id}})}><Star size={17}/>临时加星星</button></div>
                 </div>
               </section>
             ))}
           {tab === "review" && (
             <section className="panel">
-              <h2>把努力好好看见</h2><HistoryProposalReview data={data} busy={busy} mutate={mutate}/>
-              {!pending.length && !requests.length && !(data.history_proposals||[]).some(p=>p.status==="pending") && (
+              <h2>把努力好好看见</h2>
+              <HistoryProposalReview data={data} busy={busy} mutate={mutate}/>
+              <TimeBackfillReview data={data} busy={busy} mutate={mutate}/>
+              {!pending.length && !requests.length && !(data.history_proposals||[]).some(p=>p.status==="pending") && !(data.time_backfill_requests||[]).some(b=>b.status==="pending") && (
                 <div className="empty">
                   <CheckCircle2 size={32} />
                   <h3>所有记录都已确认</h3>
@@ -2135,6 +3076,9 @@ function ParentPanel({
                     </button>
                   </div>
                 ))}
+              <h3>家长颁发的专属成长徽章</h3>
+              {!data.custom_badges?.length && <p className="history-empty">还没有颁发过自定义成长徽章，发现孩子的新进步时可以记下来哦。</p>}
+              {newestFirst(data.custom_badges||[],b=>b.created_at).slice(0,30).map(b=><div className="history-row" key={b.id}><strong>{data.children.find(c=>c.id===b.child_id)?.nickname} · [{b.rank}] {b.title} · +{b.stars} 星星</strong><span>{b.note||"专属成长纪念"}</span><small>{localDay(data.family.timezone,new Date(b.created_at))}</small></div>)}
               <h3>家长鼓励加星记录</h3>
               {!data.manual_star_grants?.length && <p className="history-empty">还没有临时加星记录，孩子的每份努力都会留在这里。</p>}
               {newestFirst(data.manual_star_grants||[],g=>g.created_at).slice(0,30).map(g=><div className="history-row" key={g.id}><strong>{data.children.find(c=>c.id===g.child_id)?.nickname} · +{g.amount} 星星</strong><span>{g.reason}{g.reversed_at && <><br/><strong>已纠正：−{g.amount} 星星</strong><br/>{g.reversal_reason}</>}</span><small>{localDay(data.family.timezone,new Date(g.created_at))}</small></div>)}
@@ -2193,10 +3137,12 @@ function ParentPanel({
                 <Settings size={18} />
                 修改家庭名称与时区
               </button>
+              <p className="small">当前登录家庭账号：<strong>{formatAccountLabel(data.family.account)}</strong></p>
               <h3>密码输错保护</h3>
               <label className="check-label"><input type="checkbox" checked={!!data.family.login_lockout_enabled} disabled={busy} onChange={e=>void mutate("parent_lockout",{enabled:e.target.checked})}/>连续输错 5 次，暂停尝试 10 分钟</label>
               <p className="small">默认关闭。关闭时不会因输错次数锁定；开启后可以防止反复猜密码。</p>
               <PasswordSettings />
+              {data.family.hardware_owner && <ParentFamilyInvites token={token} />}
               <DevicesPanel data={data} edit={edit}/>
               <h3>导出你的家庭记录</h3>
               <p className="muted">
@@ -2284,6 +3230,7 @@ function Editor({
     device: "设置奖励时间设备",
   };
   if (kind === "manualStars") return <Dialog title="家长临时加星星" close={close}><ManualStarsForm data={data} initialChild={i.child_id} busy={busy} error={error} mutate={mutate} close={close}/></Dialog>;
+  if (kind === "customBadge") return <Dialog title="颁发自定义成长徽章" close={close}><CustomBadgeModal data={data} initialChild={i.child_id} busy={busy} error={error} mutate={mutate} close={close}/></Dialog>;
   const content = (
     <>
       {inline && <h3>{i.id ? "编辑已有习惯" : "添加新习惯"}</h3>}
@@ -2469,21 +3416,24 @@ function Editor({
             <div className="form-two">
               <Field label="图标">
                 <select name="icon" defaultValue={habitIcon(i.icon)}>
-                  {Object.keys(icons).map((k, idx) => (
+                  {Object.keys(icons).map((k) => (
                     <option value={k} key={k}>
-                      {
-                        [
-                          "星星",
-                          "阅读",
-                          "专注",
-                          "游戏",
-                          "书包",
-                          "整理",
-                          "睡眠",
-                          "运动",
-                          "爱心",
-                        ][idx]
-                      }
+                      {({
+                        star: "星星",
+                        shirt: "穿衣",
+                        meal: "吃饭",
+                        wash: "洗漱",
+                        water: "喝水",
+                        family: "陪伴",
+                        book: "阅读",
+                        focus: "专注",
+                        game: "游戏",
+                        bag: "书包",
+                        tidy: "整理",
+                        moon: "睡眠",
+                        sport: "运动",
+                        heart: "爱心",
+                      } as Record<string, string>)[k] || k}
                     </option>
                   ))}
                 </select>

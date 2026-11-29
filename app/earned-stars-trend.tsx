@@ -1,14 +1,26 @@
 "use client";
 
 import {useId, useMemo, useRef, useState} from "react";
-import {type Child, type Dashboard, formatTimezoneLabel} from "@/lib/model";
+import {Sparkles} from "lucide-react";
+import {type Child, type Dashboard, formatTimezoneLabel} from "../lib/model";
 import {
   effectiveEarnedStarBreakdown,
+  personalBestInWindow,
   SAVINGS_BAR_COLOR,
   STREAK_BAR_COLOR,
+  weeklySelfComparison,
   type EarnedStarCategory,
   type EarnedStarDayBreakdown,
-} from "@/lib/earned-stars";
+} from "../lib/earned-stars";
+import {useTheme} from "./theme-provider";
+
+const WEEK_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function shortDayTick(day: string, today: string) {
+  if (day === today) return "今天";
+  const d = new Date(day + "T12:00:00Z");
+  return WEEK_LABELS[d.getUTCDay()] || day.slice(5);
+}
 
 type SegmentSlice = {
   category: EarnedStarCategory;
@@ -95,35 +107,44 @@ function pointSummaryText(point: EarnedStarDayBreakdown) {
 }
 
 export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboard; child: Child; today: string; days?: number}) {
-  const count = Math.max(1, Math.floor(days));
+  const {theme, copy} = useTheme();
+  const isMc = theme === "minecraft";
+  const [windowDays, setWindowDays] = useState<number>(Math.max(1, Math.floor(days)));
   const regularColor = child.color || "#377b67";
   const points = useMemo(
-    () => effectiveEarnedStarBreakdown(data, child.id, today, count),
-    [data, child.id, today, count],
+    () => effectiveEarnedStarBreakdown(data, child.id, today, windowDays),
+    [data, child.id, today, windowDays],
   );
   const domain = useMemo(
-    () => sharedEarnedDomain(data, child, today, count),
-    [data, child, today, count],
+    () => sharedEarnedDomain(data, child, today, windowDays),
+    [data, child, today, windowDays],
   );
+  const selfCompare = useMemo(
+    () => weeklySelfComparison(data, child.id, today),
+    [data, child.id, today],
+  );
+  const bestDay = useMemo(() => personalBestInWindow(points), [points]);
+
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const touchHandled = useRef(false);
   const clipPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
-  const chartTop = 26;
+  const chartTop = 36;
   const chartHeight = 104;
   const chartBaseline = chartTop + chartHeight;
-  const chartLeft = 40;
-  const chartWidth = 300;
+  const chartLeft = 38;
+  const chartWidth = 306;
   const pointCount = Math.max(1, points.length);
   const slotWidth = chartWidth / pointCount;
   const x = (index: number) => chartLeft + (index + 0.5) * slotWidth;
   const y = (value: number) => chartBaseline - ((Math.max(0, value) - domain.bottom) / (domain.top - domain.bottom)) * chartHeight;
-  const barWidth = Math.max(1, Math.min(28, slotWidth - 2));
+  const barWidth = Math.max(1, Math.min(28, slotWidth - (windowDays === 7 ? 10 : 2)));
 
   const latest = points[points.length - 1];
   const firstDay = dayLabel(points[0], today);
+  const midDay = dayLabel(points[Math.floor((pointCount - 1) / 2)], today);
   const lastDay = dayLabel(latest, today);
   const activeIndex = hoveredIndex ?? pinnedIndex;
   const activePoint = activeIndex !== null ? points[activeIndex] ?? null : null;
@@ -150,8 +171,32 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
 
   return (
     <section className="panel trend-panel earned-trend">
-      <h3>近 {count} 天每日获得星星</h3>
-      <p className="small">按家庭时区 {formatTimezoneLabel(data.family.timezone)} 统计实际到账且未撤销的收获；撤销冲回原入账日，历史补卡在批准到账日计入。待审批、兑换和退款不计入，不是余额。</p>
+      <div className="trend-panel-head">
+        <h3>{copy.earnedChartTitle(windowDays)}</h3>
+        <div className="chart-window-switch" role="group" aria-label="每日获星时间范围">
+          {[7, 14, 30].map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={windowDays === d}
+              onClick={() => {
+                setWindowDays(d);
+                setHoveredIndex(null);
+                setPinnedIndex(null);
+              }}
+            >
+              {d}天
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="earned-self-badge" role="status">
+        <Sparkles size={13} aria-hidden="true" />
+        <span>{selfCompare.summary}</span>
+      </div>
+
+      <p className="small">按家庭时区 {formatTimezoneLabel(data.family.timezone)} 统计实际到账且未撤销的收获；连续奖励按达成日、存星利息按结算周一展示。</p>
       <div className="earned-legend" aria-label="柱状图颜色说明">
         <span><i className="earned-swatch" style={{background: regularColor}} />日常 / 鼓励</span>
         <span><i className="earned-swatch" style={{background: STREAK_BAR_COLOR}} />连续奖励</span>
@@ -163,7 +208,7 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
       >
         <svg
           ref={svgRef}
-          viewBox="0 0 360 160"
+          viewBox="0 0 360 176"
           role="img"
           aria-label={`${child.nickname}每日获得星星柱图，纵轴单位星`}
           onTouchStart={(e) => {
@@ -173,7 +218,7 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
             if (e.touches[0]) handleTouch(e.touches[0].clientX);
           }}
         >
-          <title>{child.nickname}近 {count} 天每日获得星星</title>
+          <title>{`${child.nickname}近 ${windowDays} 天每日获得星星`}</title>
           <defs>
             {points.map((point, index) => {
               const value = Math.max(0, Number(point.amount) || 0);
@@ -183,7 +228,7 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
               const barY = chartBaseline - totalH;
               return (
                 <clipPath key={point.day} id={`${clipPrefix}-bar-${index}`}>
-                  <rect x={x(index) - barWidth / 2} y={barY} width={barWidth} height={totalH} rx="2" />
+                  <rect x={x(index) - barWidth / 2} y={barY} width={barWidth} height={totalH} rx={isMc ? "0" : "2"} />
                 </clipPath>
               );
             })}
@@ -192,8 +237,8 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
             const value = domain.step * tick;
             return (
               <g key={tick}>
-                <line x1="40" x2="340" y1={y(value)} y2={y(value)} stroke="#e4ebe5" strokeDasharray="4 5" />
-                <text x="32" y={y(value) + 4} textAnchor="end" fontSize="11" fill="#52665b">{value}</text>
+                <line x1={chartLeft} x2={chartLeft + chartWidth} y1={y(value)} y2={y(value)} stroke="#e4ebe5" strokeDasharray="4 5" />
+                <text x={chartLeft - 6} y={y(value) + 4} textAnchor="end" fontSize="11" fill="#52665b">{value}</text>
               </g>
             );
           })}
@@ -202,8 +247,14 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
             const isSelected = activeIndex === index;
             const colX = chartLeft + index * slotWidth;
             const barX = x(index) - barWidth / 2;
+            const cx = x(index);
             const totalH = value > 0 ? Math.max(2, chartBaseline - y(value)) : 0;
+            const barTopY = chartBaseline - totalH;
             const segments = value > 0 ? computeBarSegments(point, totalH, regularColor) : [];
+            const isBest = bestDay?.day === point.day;
+            const hasBonusBadge = point.savingsAmount > 0 || point.streakAmount > 0;
+            const badgeY = Math.max(11, barTopY - 7);
+            const crownY = Math.max(8, hasBonusBadge ? badgeY - 8 : barTopY - 7);
             let cursorY = chartBaseline;
 
             return (
@@ -217,6 +268,12 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
                 onMouseEnter={() => setHoveredIndex(index)}
                 onFocus={() => setHoveredIndex(index)}
                 onBlur={() => setHoveredIndex(null)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setPinnedIndex((cur) => (cur === index ? null : index));
+                  }
+                }}
                 onClick={() => {
                   if (touchHandled.current) {
                     touchHandled.current = false;
@@ -244,6 +301,9 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
                       return (
                         <g key={seg.category}>
                           <rect x={barX} y={segTop} width={barWidth} height={seg.height + 0.3} fill={seg.color} />
+                          {isMc && (
+                            <rect x={barX} y={segTop} width={barWidth} height="1.5" fill="#ffffff" opacity="0.35" />
+                          )}
                           {hasNextAbove && (
                             <line
                               x1={barX}
@@ -259,54 +319,53 @@ export function EarnedStarsTrend({data, child, today, days = 30}: {data: Dashboa
                     })}
                   </g>
                 )}
+
+                {/* Bar-top achievement micro-icons */}
+                {point.savingsAmount > 0 && (
+                  <path
+                    d="M0,-4.2 L1.2,-1.2 L4.2,0 L1.2,1.2 L0,4.2 L-1.2,1.2 L-4.2,0 L-1.2,-1.2 Z"
+                    transform={`translate(${cx}, ${badgeY})`}
+                    fill="#d49b00"
+                    stroke="#fffbeb"
+                    strokeWidth="0.7"
+                  />
+                )}
+                {point.savingsAmount === 0 && point.streakAmount > 0 && (
+                  <path
+                    d="M0,-4 C2,-1.8 3.2,0 2.5,2.2 C2,3.4 0.8,4 0,4 C-1,4 -2.2,3.3 -2.6,2 C-3,0.4 -1.6,-1.6 0,-4 Z"
+                    transform={`translate(${cx}, ${badgeY})`}
+                    fill={STREAK_BAR_COLOR}
+                    stroke="#ffffff"
+                    strokeWidth="0.7"
+                  />
+                )}
+                {isBest && (
+                  <path
+                    d="M-4.2,1.5 L-4.2,-2.2 L-1.6,-0.2 L0,-3.2 L1.6,-0.2 L4.2,-2.2 L4.2,1.5 Z"
+                    transform={`translate(${cx}, ${crownY})`}
+                    fill="#f59e0b"
+                    stroke="#78350f"
+                    strokeWidth="0.6"
+                  />
+                )}
               </g>
             );
           })}
-          <text x="40" y="152" fontSize="11">{firstDay.slice(5)}</text>
-          <text x="340" y="152" textAnchor="end" fontSize="11">{lastDay.slice(5)}</text>
-        </svg>
 
-        {activePoint && activeIndex !== null && (
-          <div
-            className="earned-tooltip"
-            style={{left: `${Math.min(76, Math.max(24, (x(activeIndex) / 360) * 100))}%`}}
-            aria-hidden="true"
-          >
-            <div className="earned-tooltip-head">
-              <strong>{activePoint.day}</strong>
-              <span>{activePoint.amount > 0 ? `+${activePoint.amount} 星（${activePoint.count} 笔）` : "无加星记录"}</span>
-            </div>
-            {activePoint.amount > 0 && (
-              <>
-                <div className="earned-tooltip-tags">
-                  {activePoint.regularAmount > 0 && (
-                    <span><i className="earned-swatch" style={{background: regularColor}} />日常/鼓励 +{activePoint.regularAmount}</span>
-                  )}
-                  {activePoint.streakAmount > 0 && (
-                    <span><i className="earned-swatch" style={{background: STREAK_BAR_COLOR}} />连续奖励 +{activePoint.streakAmount}</span>
-                  )}
-                  {activePoint.savingsAmount > 0 && (
-                    <span><i className="earned-swatch" style={{background: SAVINGS_BAR_COLOR}} />存星利息 +{activePoint.savingsAmount}</span>
-                  )}
-                </div>
-                <ul className="earned-tooltip-items">
-                  {activePoint.items.slice(0, 6).map((item) => (
-                    <li key={`${item.sourceType}-${item.label}`}>
-                      <span className="earned-tooltip-label">
-                        <i className="earned-swatch" style={{background: segmentColor(item.category, regularColor)}} />
-                        {item.label}{item.count > 1 ? ` ×${item.count}` : ""}
-                      </span>
-                      <strong>+{item.amount} 星</strong>
-                    </li>
-                  ))}
-                  {activePoint.items.length > 6 && (
-                    <li className="earned-tooltip-more">另有 {activePoint.items.length - 6} 项明细…</li>
-                  )}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
+          {windowDays === 7 ? (
+            points.map((point, index) => (
+              <text key={point.day} x={x(index)} y="160" textAnchor="middle" fontSize="10" fill="#52665b">
+                {shortDayTick(point.day, today)}
+              </text>
+            ))
+          ) : (
+            <>
+              <text x={chartLeft} y="160" fontSize="10.5" fill="#52665b">{firstDay.slice(5)}</text>
+              <text x={chartLeft + chartWidth / 2} y="160" textAnchor="middle" fontSize="10" fill="#7c8f83">{midDay.slice(5)}</text>
+              <text x={chartLeft + chartWidth} y="160" textAnchor="end" fontSize="10.5" fill="#52665b">{lastDay.slice(5)}</text>
+            </>
+          )}
+        </svg>
       </div>
 
       <div className="earned-status-card" role="status">

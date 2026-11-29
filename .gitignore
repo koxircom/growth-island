@@ -14,4 +14,8 @@ coverage/
 *.db
 *.dump
 *.log
+__pycache__/
+*.pyc
+*.sql.gz
+backups/
 .DS_Store

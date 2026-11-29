@@ -12,9 +12,10 @@ it('selects actual consoles while showing their shared ledger, never TV as a con
  const el=document.createElement('div');document.body.append(el);const root=createRoot(el);
  const dashboard={switch_consoles:[{binding_id:'one',device_id:'ledger',label:'Switch 1',enabled:true,online:false},{binding_id:'two',device_id:'ledger',label:'Switch 2',enabled:true,online:false}]};
  await act(async()=>root.render(<ParentSwitchStatus token="parent" timezone="Asia/Shanghai" dashboard={dashboard as any}/>));
- const select=el.querySelector('select')!;
- expect([...select.options].map(o=>o.textContent)).toEqual(['请选择主机','Switch 1','Switch 2']);
- await act(async()=>{select.value='two';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ const switcher=el.querySelector('[aria-label="选择 Switch 主机"]')!;
+ const tabs=[...switcher.querySelectorAll('button')];
+ expect(tabs.map(t=>t.querySelector('strong')?.textContent)).toEqual(['Switch 1','Switch 2']);
+ await act(async()=>{tabs[1].click();});
  expect(el.textContent).toContain('孩子：10 分钟');
  expect(el.textContent).toContain('共享时间账本');
  await act(async()=>root.unmount());

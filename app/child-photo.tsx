@@ -1,10 +1,12 @@
 "use client";
 import {useRef,useState} from "react";
 import {Animal} from "./art";
-import type {Child} from "@/lib/model";
+import {useTheme} from "./theme-provider";
+import type {Child} from "../lib/model";
 export function ChildAvatar({child,size=60}:{child:Child;size?:number}){
  const [failed,setFailed]=useState<string|null>(null);
- return child.photo_id && failed!==child.photo_id ? <img className="child-avatar-photo" src={`/api/children/${child.id}/photo?v=${child.photo_id}`} alt="" width={size} height={size} onError={()=>setFailed(child.photo_id!)} style={{borderRadius:"50%",objectFit:"cover",flexShrink:0}}/>:<Animal kind={child.avatar} size={size}/>;
+ const { theme } = useTheme();
+ return child.photo_id && failed!==child.photo_id ? <img className="child-avatar-photo" src={`/api/children/${child.id}/photo?v=${child.photo_id}`} alt="" width={size} height={size} onError={()=>setFailed(child.photo_id!)} style={{borderRadius:theme==="minecraft"?"4px":"50%",objectFit:"cover",flexShrink:0}}/>:<Animal kind={child.avatar} size={size}/>;
 }
 export function PhotoUpload({child,token,onSaved}:{child:Child;token:string;onSaved:()=>void}){
  const input=useRef<HTMLInputElement>(null),lock=useRef(false);

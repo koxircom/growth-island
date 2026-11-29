@@ -63,11 +63,29 @@ export const auth = {
     }
     return { data: { subscription: { unsubscribe: () => { listeners.delete(listener); if (!listeners.size) { channel?.close(); channel = undefined; } } } } };
   },
-  async signInWithPassword(credentials: { email?: string; password: string }) {
+  async signInWithPassword(credentials: { account?: string; email?: string; password: string }) {
     const epoch = ++authEpoch;
     let cookieWritten = false;
     try {
       await request("/api/auth/login", credentials);
+      cookieWritten = true;
+      const data = await synchronizeCookie();
+      return { data, error: null };
+    } catch (error) { return { data: { session: null }, error: cookieWritten || epoch === authEpoch ? error as Error : null }; }
+  },
+  async registerWithInvite(payload: {
+    inviteCode: string;
+    account: string;
+    password: string;
+    confirmation: string;
+    familyName: string;
+    childNickname: string;
+    timezone?: string;
+  }) {
+    const epoch = ++authEpoch;
+    let cookieWritten = false;
+    try {
+      await request("/api/auth/register", payload);
       cookieWritten = true;
       const data = await synchronizeCookie();
       return { data, error: null };
